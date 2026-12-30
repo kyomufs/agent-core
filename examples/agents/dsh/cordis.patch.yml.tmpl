@@ -1,0 +1,30 @@
+# Стартовый шаблон DSH. Правьте копию в
+# $AGENT_CONFIG/agents/dsh/cordis.patch.yml.tmpl, затем выполните
+# `agent-core render`. Плейсхолдеры bin/venv/state/env подставляются из
+# раскладки agent-core при рендере.
+- insert:
+    # Read-before-edit: защита от правок по устаревшему файлу.
+    - id: fs-observation-policy
+      name: '@deepseek-ai/dsh-fs-observation-policy'
+      disabled: false
+
+    # Пример MCP из npm: укажите свой экземпляр SearXNG в SEARXNG_URL.
+    - id: mcp-searxng
+      name: '@deepseek-ai/dsh-mcp-manager/server'
+      config:
+        serverName: searxng
+        transport: stdio
+        command: {{bin "mcp-searxng"}}
+        args: []
+        env:
+          SEARXNG_URL: http://127.0.0.1:8888
+          MCP_HTTP_ALLOW_PRIVATE_URLS: 'true'
+
+    # Пример MCP из PyPI: uv ставит пакет в отдельный venv.
+    - id: mcp-markitdown
+      name: '@deepseek-ai/dsh-mcp-manager/server'
+      config:
+        serverName: markitdown
+        transport: stdio
+        command: {{bin "markitdown-mcp"}}
+        args: []

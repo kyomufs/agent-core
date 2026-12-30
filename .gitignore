@@ -1,0 +1,16 @@
+bin/
+tools/*
+!tools/purge/
+runtime/
+state/
+cache/
+agent-core.lock
+agents/dsh/home/
+agents/dsh/profile/node_modules/
+agents/dsh/env
+node_modules/
+.pnpm-store/
+.ssh/
+
+.toolmap-src/
+result

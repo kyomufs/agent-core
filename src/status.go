@@ -162,12 +162,8 @@ func toolRow(root string, t Tool) string {
 	}
 	switch t.Kind {
 	case "uv":
-		want := t.Package
-		if t.Version != "" {
-			want += "==" + t.Version
-		}
 		have, _ := os.ReadFile(l.dataPath("tools", t.Name, ".installed"))
-		return row(t.Name, "uv", want, strings.TrimSpace(string(have)))
+		return row(t.Name, "uv", strings.Join(uvPackages(t), " "), strings.TrimSpace(string(have)))
 	case "npm":
 		want := t.Package
 		if t.Version != "" {

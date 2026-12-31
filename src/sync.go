@@ -221,10 +221,8 @@ func installTool(root, nodeDir, py, goDir string, t Tool) error {
 func uvTool(root, py string, t Tool) error {
 	l := layoutFor(root)
 	venv := l.dataPath("tools", t.Name, "venv")
-	pkgSpec := t.Package
-	if t.Version != "" {
-		pkgSpec += "==" + t.Version
-	}
+	pkgs := uvPackages(t)
+	pkgSpec := strings.Join(pkgs, " ")
 	marker := l.dataPath("tools", t.Name, ".installed")
 	done, _ := os.ReadFile(marker)
 	stale := string(done) != pkgSpec
@@ -245,7 +243,8 @@ func uvTool(root, py string, t Tool) error {
 	// Пересозданный venv пуст, поэтому ставим пакет и при битом python.
 	if stale || pyErr != nil {
 		info("uv pip install %s", pkgSpec)
-		if err := runCmd(root, "uv", "pip", "install", "--python", filepath.Join(venv, "bin", "python"), pkgSpec); err != nil {
+		args := append([]string{"pip", "install", "--python", filepath.Join(venv, "bin", "python")}, pkgs...)
+		if err := runCmd(root, "uv", args...); err != nil {
 			return err
 		}
 		if err := os.WriteFile(marker, []byte(pkgSpec), 0o644); err != nil {
@@ -261,6 +260,16 @@ func uvTool(root, py string, t Tool) error {
 		}
 	}
 	return nil
+}
+
+// uvPackages — точный набор спецификаторов, который uv ставит в venv.
+// Маркер и status используют его же, чтобы extra-пакеты не выглядели дрейфом.
+func uvPackages(t Tool) []string {
+	pkg := t.Package
+	if t.Version != "" {
+		pkg += "==" + t.Version
+	}
+	return append([]string{pkg}, t.Extra...)
 }
 
 func npmTool(root, nodeDir string, t Tool) error {

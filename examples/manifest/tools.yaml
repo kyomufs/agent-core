@@ -47,6 +47,7 @@ tools:
     package: markitdown-mcp
     bin: markitdown-mcp
     mcp: true
+    # extra: ["scipy==1.18.1"]  # доп. пакеты в тот же venv (kind=uv/npm)
 
   # Пример инструмента, который ставит Nix. Раскомментируйте, если он есть в PATH:
   # - name: markitdown

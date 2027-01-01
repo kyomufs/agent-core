@@ -21,6 +21,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 // web — встроенная локальная панель. Она только читает состояние; тяжёлые
@@ -61,6 +63,9 @@ type webGlobal struct {
 	Tools      []toolInfo       `json:"tools"`
 	Lsp        []webCheckTarget `json:"lsp"`
 	Formatters []webFormatter   `json:"formatters"`
+	Services   []webService     `json:"services"`
+	Skills     webSkills        `json:"skills"`
+	AgentsFile webAgentsFile    `json:"agents_file"`
 }
 
 type webSummary struct {
@@ -116,8 +121,6 @@ type webAgentTab struct {
 	Mcp         []webCheckTarget `json:"mcp"`
 	ToolChecks  []webCheckTarget `json:"tool_checks"`
 	Home        webHome          `json:"home"`
-	Skills      webSkills        `json:"skills"`
-	AgentsFile  webAgentsFile    `json:"agents_file"`
 }
 
 type webProfile struct {
@@ -161,6 +164,16 @@ type webFormatter struct {
 	Path      string `json:"path,omitempty"`
 	Manager   string `json:"manager,omitempty"`
 	Exists    bool   `json:"exists"`
+}
+
+// webService — общий внешний сервис, не привязанный к агенту. Сейчас это
+// SearXNG и Crawl4AI из связки web-stack; адреса берутся из живого патча.
+type webService struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	URL         string `json:"url"`
+	Source      string `json:"source,omitempty"`
 }
 
 type webSkills struct {
@@ -485,6 +498,18 @@ func buildWebOverview(root string) webOverview {
 	}
 	ov.Global.Lsp = lsp
 	ov.Global.Formatters = webFileFormatters(root)
+	services, err := webSharedServices(root)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			warn("общие сервисы: %v", err)
+		}
+	}
+	if services == nil {
+		services = []webService{}
+	}
+	ov.Global.Services = services
+	ov.Global.Skills = webSkillsData(root)
+	ov.Global.AgentsFile = webAgentsData(root)
 
 	lock, lockErr := loadLock(root)
 	ov.Core.Lock.Audit = []auditRow{}
@@ -536,13 +561,11 @@ func buildWebAgentTabs(root string, ov *webOverview, warn func(string, ...any)) 
 	return []webAgentTab{{
 		ID:          "dsh",
 		Name:        "DSH",
-		Description: "MCP, плагины и среда DeepSeek Harness",
+		Description: "Только DeepSeek Harness: профиль, плагины, MCP-подключения и его дом",
 		Profile:     profile,
 		Mcp:         mcp,
 		ToolChecks:  webAgentToolChecks("dsh"),
 		Home:        webHomeData(root),
-		Skills:      webSkillsData(root),
-		AgentsFile:  webAgentsData(root),
 	}}
 }
 
@@ -572,6 +595,89 @@ var webFormatterCatalog = []webFormatter{
 	{ID: "clang-format", Name: "clang-format", Languages: "C / C++", Command: "clang-format"},
 	{ID: "rustfmt", Name: "rustfmt", Languages: "Rust", Command: "rustfmt"},
 	{ID: "stylua", Name: "StyLua", Languages: "Lua", Command: "stylua"},
+}
+
+// webSharedServices читает общие внешние сервисы из связки web-stack в живом
+// патче DSH. Это именно сервисы, а не MCP-подключения: тот же SearXNG или
+// Crawl4AI можно использовать из любого агента.
+func webSharedServices(root string) ([]webService, error) {
+	raw, err := os.ReadFile(layoutFor(root).livePatch())
+	if err != nil {
+		return nil, err
+	}
+	return parseSharedServices(raw)
+}
+
+func parseSharedServices(raw []byte) ([]webService, error) {
+	var ops []map[string]any
+	if err := yaml.Unmarshal(raw, &ops); err != nil {
+		return nil, err
+	}
+	var config map[string]any
+	for _, op := range ops {
+		if cfg, ok := webStackConfigFromEntry(op); ok {
+			config = cfg
+			break
+		}
+		inserts, ok := op["insert"].([]any)
+		if !ok {
+			continue
+		}
+		for _, item := range inserts {
+			entry, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			if cfg, ok := webStackConfigFromEntry(entry); ok {
+				config = cfg
+				break
+			}
+		}
+		if config != nil {
+			break
+		}
+	}
+	if config == nil {
+		return []webService{}, nil
+	}
+	out := []webService{}
+	if v := configURL(config, "searxngURL"); v != "" {
+		out = append(out, webService{
+			ID:          "searxng",
+			Name:        "SearXNG",
+			Description: "Поиск ссылок через локальный метапоиск",
+			URL:         v,
+			Source:      "web-stack",
+		})
+	}
+	if v := configURL(config, "crawl4aiURL"); v != "" {
+		out = append(out, webService{
+			ID:          "crawl4ai",
+			Name:        "Crawl4AI",
+			Description: "Чтение веб-страниц в Markdown, включая JS",
+			URL:         v,
+			Source:      "web-stack",
+		})
+	}
+	return out, nil
+}
+
+func webStackConfigFromEntry(entry map[string]any) (map[string]any, bool) {
+	if entry == nil {
+		return nil, false
+	}
+	id, _ := entry["id"].(string)
+	name, _ := entry["name"].(string)
+	if strings.TrimSpace(id) != "web-stack" && strings.TrimSpace(name) != "dsh-web-stack" {
+		return nil, false
+	}
+	cfg, ok := entry["config"].(map[string]any)
+	return cfg, ok
+}
+
+func configURL(config map[string]any, key string) string {
+	v, _ := config[key].(string)
+	return strings.TrimSpace(v)
 }
 
 // webFileFormatters возвращает каталог с фактическим наличием команды.
@@ -1074,8 +1180,55 @@ func runWebChecks(root string, req webCheckRequest, defaultTimeout time.Duration
 			res.DurationMS = time.Since(start).Milliseconds()
 			return res
 		})
+	case "service":
+		services, err := webSharedServices(root)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return resp, http.StatusBadRequest, fmt.Errorf("общие сервисы не настроены")
+			}
+			return resp, http.StatusInternalServerError, fmt.Errorf("не удалось прочитать общие сервисы: %w", err)
+		}
+		if id != "" {
+			filtered := services[:0]
+			for _, svc := range services {
+				if svc.ID == id {
+					filtered = append(filtered, svc)
+				}
+			}
+			services = filtered
+		}
+		if len(services) == 0 {
+			if id != "" {
+				return resp, http.StatusBadRequest, fmt.Errorf("общий сервис %q не найден", id)
+			}
+			return resp, http.StatusBadRequest, fmt.Errorf("общие сервисы не настроены")
+		}
+		targets := make([]webCheckTarget, 0, len(services))
+		for _, svc := range services {
+			targets = append(targets, webCheckTarget{ID: svc.ID, Name: svc.Name})
+		}
+		resp.Results = runCheckList(targets, func(t webCheckTarget, _ time.Duration) webCheckResult {
+			var svc webService
+			for _, candidate := range services {
+				if candidate.ID == t.ID {
+					svc = candidate
+					break
+				}
+			}
+			start := time.Now()
+			detail, err := checkWebService(svc, timeout)
+			res := webCheckResult{Kind: "service", ID: svc.ID, Name: svc.Name, Detail: detail}
+			if err != nil {
+				res.Status = webCheckStatus(err)
+				res.Error = err.Error()
+			} else {
+				res.Status = "ok"
+			}
+			res.DurationMS = time.Since(start).Milliseconds()
+			return res
+		})
 	default:
-		return resp, http.StatusBadRequest, fmt.Errorf("неизвестный kind %q (mcp, lsp, tool, agent_tool)", req.Kind)
+		return resp, http.StatusBadRequest, fmt.Errorf("неизвестный kind %q (mcp, lsp, tool, agent_tool, service)", req.Kind)
 	}
 
 	sort.SliceStable(resp.Results, func(i, j int) bool {
@@ -1103,6 +1256,34 @@ func webCheckStatus(err error) string {
 		return "timeout"
 	}
 	return "failed"
+}
+
+func checkWebService(svc webService, timeout time.Duration) (string, error) {
+	endpoint := svc.URL
+	if svc.ID == "crawl4ai" {
+		if u, err := url.Parse(endpoint); err == nil {
+			u.Path = "/health"
+			u.RawQuery = ""
+			endpoint = u.String()
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return "", fmt.Errorf("некорректный адрес: %w", err)
+	}
+	resp, err := (&http.Client{Timeout: timeout}).Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	detail := fmt.Sprintf("HTTP %d", resp.StatusCode)
+	if resp.StatusCode >= 500 {
+		return detail, fmt.Errorf("%s", detail)
+	}
+	return detail, nil
 }
 
 func runCheckList(targets []webCheckTarget, fn func(webCheckTarget, time.Duration) webCheckResult) []webCheckResult {

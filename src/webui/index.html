@@ -1,403 +1,417 @@
 <!doctype html>
 <html lang="ru" data-theme="light">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light dark">
-  <title>Обзор — agent-core</title>
-  <link rel="stylesheet" href="/assets/style.css">
-  <script src="/assets/app.js" defer></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>agent-core — панель состояния</title>
+<link rel="stylesheet" href="/assets/style.css">
+<script src="/assets/app.js" defer></script>
 </head>
 <body>
-  <a class="skip-link" href="#main">К содержанию</a>
+<a class="skip-link" href="#main">К содержимому</a>
+<div class="app-shell">
+  <aside class="sidebar" aria-label="Боковая панель">
+    <a class="brand" href="#overview" data-tab-link="overview" aria-label="agent-core — обзор">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 32 32" width="32" height="32" fill="none">
+          <rect x="2" y="2" width="28" height="28" rx="7" stroke="currentColor" stroke-width="2"/>
+          <path d="M10 21.5 16 9l6 12.5M12.6 17h6.8" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </span>
+      <span class="brand-text">
+        <strong>agent-core</strong>
+        <span>локальная панель</span>
+      </span>
+    </a>
 
-  <header class="app-header">
-    <div class="header-inner">
-      <a class="brand" href="#overview" data-goto-tab="overview" aria-label="agent-core, на главную">
-        <span class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 3 4 7.5v9L12 21l8-4.5v-9L12 3Z"/>
-            <path d="M12 12 4 7.5M12 12l8-4.5M12 12v9"/>
+    <nav class="side-nav" aria-label="Разделы">
+      <p class="side-label">Разделы</p>
+      <div class="tablist" role="tablist" aria-label="Разделы панели" aria-orientation="vertical">
+        <button class="tab" id="tab-overview" type="button" role="tab" aria-selected="true" aria-controls="panel-overview" tabindex="0" data-tab="overview">
+          <span class="tab-num">01</span>
+          <span class="tab-label">Обзор</span>
+        </button>
+        <button class="tab" id="tab-general" type="button" role="tab" aria-selected="false" aria-controls="panel-general" tabindex="-1" data-tab="general">
+          <span class="tab-num">02</span>
+          <span class="tab-label">Общее</span>
+          <span class="tab-flag" id="flag-general" aria-hidden="true"></span>
+        </button>
+        <button class="tab" id="tab-dsh" type="button" role="tab" aria-selected="false" aria-controls="panel-dsh" tabindex="-1" data-tab="dsh">
+          <span class="tab-num">03</span>
+          <span class="tab-label">DSH</span>
+          <span class="tab-flag" id="flag-dsh" aria-hidden="true"></span>
+        </button>
+        <button class="tab" id="tab-system" type="button" role="tab" aria-selected="false" aria-controls="panel-system" tabindex="-1" data-tab="system">
+          <span class="tab-num">04</span>
+          <span class="tab-label">Система</span>
+          <span class="tab-flag" id="flag-system" aria-hidden="true"></span>
+        </button>
+      </div>
+    </nav>
+
+    <section class="origin-key" aria-label="Обозначения источников">
+      <p class="side-label">Обозначения</p>
+      <p class="origin-key-row">
+        <span class="origin origin-agent">agent-core</span>
+        <span>ставит из манифеста</span>
+      </p>
+      <p class="origin-key-row">
+        <span class="origin origin-system">система</span>
+        <span>Nix или PATH</span>
+      </p>
+      <p class="origin-key-row">
+        <span class="key-dot" aria-hidden="true"></span>
+        <span>точка — в разделе есть замечания</span>
+      </p>
+    </section>
+
+    <div class="sidebar-foot">
+      <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Переключить тему">
+        <span class="theme-icon" id="theme-icon" aria-hidden="true">◐</span>
+        <span id="theme-label">Тёмная тема</span>
+      </button>
+    </div>
+  </aside>
+
+  <main class="main" id="main" tabindex="-1">
+    <div class="topbar">
+      <div class="crumbs" aria-label="Расположение">
+        <span class="crumb-root">agent-core</span>
+        <span class="crumb-sep" aria-hidden="true">/</span>
+        <span id="crumb-current">Обзор</span>
+      </div>
+      <div class="topbar-actions">
+        <span class="updated" id="updated"></span>
+        <button id="refresh" class="button button-quiet" type="button" aria-label="Обновить данные">
+          <svg viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true">
+            <path d="M16.2 8.2A6.5 6.5 0 1 0 16 12" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+            <path d="M16.5 3.8v4.6h-4.6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
-        </span>
-        <span class="brand-name">agent-core</span>
-        <span class="brand-tag">web</span>
-      </a>
-
-      <nav class="topnav" aria-label="Разделы панели">
-        <div id="tablist" class="tablist" role="tablist" aria-orientation="horizontal" aria-label="Разделы панели">
-          <button id="tab-overview" class="tab" type="button" role="tab" aria-selected="true" aria-controls="panel-overview" tabindex="0" data-tab="overview">
-            <svg class="icon tab-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
-            <span class="tab-label">Обзор</span>
-            <span class="tab-flag" data-flag-for="overview" hidden></span>
-          </button>
-          <button id="tab-general" class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-general" tabindex="-1" data-tab="general">
-            <svg class="icon tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/><circle cx="8" cy="7" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="10" cy="17" r="1.2" fill="currentColor" stroke="none"/></svg>
-            <span class="tab-label">Общее</span>
-            <span class="tab-flag" data-flag-for="general" hidden></span>
-          </button>
-          <button id="tab-dsh" class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-dsh" tabindex="-1" data-tab="dsh" data-agent-tab="dsh">
-            <svg class="icon tab-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/></svg>
-            <span class="tab-label">DSH</span>
-            <span class="tab-flag" data-flag-for="dsh" hidden></span>
-          </button>
-          <button id="tab-system" class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-system" tabindex="-1" data-tab="system">
-            <svg class="icon tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 3 8l9 5 9-5-9-5Z"/><path d="m3 13 9 5 9-5"/><path d="m3 18 9 4 9-4"/></svg>
-            <span class="tab-label">Система</span>
-            <span class="tab-flag" data-flag-for="system" hidden></span>
-          </button>
-        </div>
-      </nav>
-
-      <div class="header-actions">
-        <button id="theme-toggle" class="icon-btn theme-toggle" type="button" aria-label="Переключить тему" title="Переключить тему">
-          <svg class="icon icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
-          <svg class="icon icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z"/></svg>
+          <span>Обновить</span>
         </button>
       </div>
     </div>
-  </header>
 
-  <main id="main" class="main" tabindex="-1">
     <header class="page-header">
       <div class="page-heading">
+        <p class="page-kicker" id="page-kicker">agent-core / состояние</p>
         <h1 id="page-title">Обзор</h1>
-        <p id="page-subtitle" class="page-subtitle">Что где лежит и что требует внимания: общее, DSH и сама agent-core.</p>
+        <p class="page-subtitle" id="page-subtitle">Коротко о том, что установлено, что подключено и где искать расхождения.</p>
       </div>
-      <div class="page-status">
-        <button id="health-pill" class="health-pill is-loading" type="button" aria-live="polite">Загрузка…</button>
-        <div class="updated-group">
-          <span id="meta-updated" class="meta-updated">данные ещё не загружены</span>
-          <button id="refresh" class="icon-btn" type="button" aria-label="Обновить данные" title="Обновить данные">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>
-          </button>
-        </div>
-      </div>
+      <button class="health-pill" id="health-pill" type="button" data-tab-jump="overview" title="Что требует внимания">
+        <span class="health-dot" aria-hidden="true"></span>
+        <span id="health-text">Проверяем…</span>
+      </button>
     </header>
 
-    <div id="banner" class="banner" role="alert" hidden></div>
+    <div class="banner" id="banner" role="alert" hidden></div>
 
-    <section id="panel-overview" class="panel" role="tabpanel" aria-labelledby="tab-overview" tabindex="0">
-      <section class="card issues-card" aria-labelledby="issues-title">
-        <header class="card-head">
-          <div class="card-heading">
-            <h2 id="issues-title">Требует внимания</h2>
-            <p class="card-desc">Расхождения на диске и результаты ручных проверок</p>
-          </div>
-          <div id="issues-count" class="card-meta"></div>
-        </header>
-        <div id="overview-issues" class="card-body">
-          <div class="skeleton-stack" aria-hidden="true"><span></span><span></span><span></span></div>
+    <div class="view" id="view">
+
+      <section class="panel" id="panel-overview" role="tabpanel" aria-labelledby="tab-overview" tabindex="0">
+        <div id="overview-issues" class="overview-issues" aria-live="polite"></div>
+
+        <div class="scope-grid">
+          <article class="card scope-card">
+            <header class="section-head">
+              <div class="section-title">
+                <p class="section-index">02 / общее</p>
+                <h2>Не привязано к агенту</h2>
+              </div>
+              <span class="section-summary" id="overview-general-count"></span>
+            </header>
+            <p class="section-desc">Инструменты, сервисы, LSP, форматтеры, скиллы и правила, которыми может пользоваться любой агент.</p>
+            <dl class="stat-list" id="overview-general-stats"></dl>
+            <footer class="card-foot">
+              <button class="button button-primary" type="button" data-tab-jump="general">
+                Открыть «Общее»
+                <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true"><path d="M2.5 8h11M9 3.5 13.5 8 9 12.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+            </footer>
+          </article>
+
+          <article class="card scope-card">
+            <header class="section-head">
+              <div class="section-title">
+                <p class="section-index">03 / dsh</p>
+                <h2>DeepSeek Harness</h2>
+              </div>
+              <span class="section-summary" id="overview-dsh-count"></span>
+            </header>
+            <p class="section-desc">Только устройство DSH: профиль, плагины, MCP-подключения, проверки и его дом.</p>
+            <dl class="stat-list" id="overview-dsh-stats"></dl>
+            <footer class="card-foot">
+              <button class="button button-primary" type="button" data-tab-jump="dsh">
+                Открыть DSH
+                <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true"><path d="M2.5 8h11M9 3.5 13.5 8 9 12.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+            </footer>
+          </article>
         </div>
+
+        <article class="card overview-system">
+          <header class="section-head">
+            <div class="section-title">
+              <p class="section-index">04 / платформа</p>
+              <h2>agent-core</h2>
+            </div>
+          </header>
+          <div class="facts-row" id="overview-system"></div>
+        </article>
       </section>
 
-      <div class="scope-grid" aria-label="Границы ответственности">
-        <article class="card scope-card scope-card--general" aria-labelledby="scope-general-title">
-          <header class="scope-head">
-            <div class="scope-title-row">
-              <span class="scope-icon" aria-hidden="true">
-                <svg class="icon" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/><circle cx="8" cy="7" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="10" cy="17" r="1.2" fill="currentColor" stroke="none"/></svg>
-              </span>
-              <div>
-                <h2 id="scope-general-title">Общее</h2>
-                <p class="scope-desc">CLI, LSP и форматтеры — не зависят от DSH</p>
+      <section class="panel" id="panel-general" role="tabpanel" aria-labelledby="tab-general" tabindex="0" hidden>
+        <div class="stack">
+          <article class="card section-card" id="sec-tools">
+            <header class="section-head">
+              <div class="section-title">
+                <p class="section-index">01</p>
+                <h2>Инструменты</h2>
+              </div>
+              <span class="section-summary" id="tools-summary"></span>
+            </header>
+            <p class="section-desc">Программы из манифеста agent-core. Метка показывает, кто отвечает за установку, а путь — где программа находится сейчас.</p>
+            <div class="toolbar">
+              <div class="segmented" role="group" aria-label="Фильтр по источнику">
+                <button class="filter" type="button" data-tool-filter="all" aria-pressed="true">Все</button>
+                <button class="filter" type="button" data-tool-filter="agent" aria-pressed="false">agent-core</button>
+                <button class="filter" type="button" data-tool-filter="system" aria-pressed="false">система</button>
+                <button class="filter" type="button" data-tool-filter="missing" aria-pressed="false">не найдены</button>
+              </div>
+              <label class="search">
+                <span class="sr-only">Поиск по инструментам</span>
+                <svg viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true"><circle cx="9" cy="9" r="5.6" stroke="currentColor" stroke-width="1.6"/><path d="m13.4 13.4 3.4 3.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+                <input id="tool-filter" type="search" placeholder="Инструмент или путь" autocomplete="off">
+              </label>
+            </div>
+            <div id="global-tools" class="table-wrap" role="region" aria-live="polite" aria-label="Таблица инструментов"></div>
+          </article>
+
+          <article class="card section-card" id="sec-services">
+            <header class="section-head">
+              <div class="section-title">
+                <p class="section-index">02</p>
+                <h2>Сервисы</h2>
+              </div>
+              <span class="section-summary" id="services-summary"></span>
+            </header>
+            <p class="section-desc">Внешние сервисы, которые не принадлежат конкретному агенту. Адреса берутся из общей связки <code>web-stack</code>.</p>
+            <div id="global-services" class="service-grid" role="list"></div>
+          </article>
+
+          <article class="card section-card" id="sec-lsp">
+            <header class="section-head">
+              <div class="section-title">
+                <p class="section-index">03</p>
+                <h2>LSP</h2>
+              </div>
+              <span class="section-summary" id="lsp-summary"></span>
+            </header>
+            <p class="section-desc">Языковые серверы — общие программы. Список команд приходит из конфигурации DSH, но сами серверы от агента не зависят.</p>
+            <div class="toolbar">
+              <div class="toolbar-note" id="lsp-note"></div>
+              <div class="toolbar-actions">
+                <label class="search search-sm">
+                  <span class="sr-only">Поиск по LSP</span>
+                  <input id="lsp-filter" type="search" placeholder="Сервер" autocomplete="off">
+                </label>
+                <button class="button button-quiet" type="button" data-check-kind="lsp" data-check-agent="dsh" data-check-all="1">Проверить все</button>
               </div>
             </div>
-            <span class="scope-badge">не DSH</span>
-          </header>
-          <dl id="overview-general-stats" class="stat-list"></dl>
-          <button class="link-btn" type="button" data-goto-tab="general">
-            Открыть раздел
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
-          </button>
-        </article>
+            <div id="global-lsp" class="table-wrap" role="region" aria-live="polite" aria-label="Таблица LSP"></div>
+          </article>
 
-        <article class="card scope-card scope-card--dsh" aria-labelledby="scope-dsh-title">
-          <header class="scope-head">
-            <div class="scope-title-row">
-              <span class="scope-icon" aria-hidden="true">
-                <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/></svg>
-              </span>
-              <div>
-                <h2 id="scope-dsh-title">DSH</h2>
-                <p class="scope-desc">Профиль, MCP, скиллы и инструкции DeepSeek Harness</p>
+          <article class="card section-card" id="sec-formatters">
+            <header class="section-head">
+              <div class="section-title">
+                <p class="section-index">04</p>
+                <h2>Форматтеры</h2>
               </div>
+              <span class="section-summary" id="formatters-summary"></span>
+            </header>
+            <p class="section-desc">Известные форматтеры кода. Проверяется только наличие команды в общем PATH — ничего не запускается.</p>
+            <div class="toolbar">
+              <div class="toolbar-note" id="formatters-note"></div>
+              <label class="search search-sm">
+                <span class="sr-only">Поиск по форматтерам</span>
+                <input id="formatter-filter" type="search" placeholder="Форматтер или язык" autocomplete="off">
+              </label>
             </div>
-            <span class="scope-badge">DeepSeek Harness</span>
-          </header>
-          <dl id="overview-dsh-stats" class="stat-list"></dl>
-          <button class="link-btn" type="button" data-goto-tab="dsh">
-            Открыть раздел
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
-          </button>
-        </article>
-      </div>
+            <div id="formatters-body" class="table-wrap" role="region" aria-live="polite" aria-label="Таблица форматтеров"></div>
+          </article>
 
-      <section class="card" aria-labelledby="overview-system-title">
-        <header class="card-head">
-          <div class="card-heading">
-            <h2 id="overview-system-title">Состояние agent-core</h2>
-            <p class="card-desc">Запущенный бинарник, сверка компонентов и lock</p>
-          </div>
-          <div class="card-meta">
-            <button class="link-btn" type="button" data-goto-tab="system">
-              Открыть систему
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
-            </button>
-          </div>
-        </header>
-        <div id="overview-system" class="card-body">
-          <div class="skeleton-stack" aria-hidden="true"><span></span><span></span></div>
-        </div>
-      </section>
-    </section>
-
-    <section id="panel-general" class="panel" role="tabpanel" aria-labelledby="tab-general" tabindex="0" hidden>
-      <section class="card" id="sec-tools" aria-labelledby="tools-title">
-        <header class="card-head">
-          <div class="card-heading">
-            <h2 id="tools-title">Инструменты</h2>
-            <p class="card-desc">Установленные программы из манифеста agent-core: кто установил и где лежит</p>
-          </div>
-          <div id="tools-summary" class="card-meta"></div>
-        </header>
-        <div class="toolbar">
-          <div class="search-field">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-            <label class="visually-hidden" for="tool-search">Поиск инструментов</label>
-            <input id="tool-search" type="search" placeholder="Поиск по имени, пути, версии…" autocomplete="off" spellcheck="false">
-          </div>
-          <div id="tool-filters" class="filter-group" role="group" aria-label="Фильтр инструментов">
-            <button class="filter-btn is-active" type="button" data-tool-filter="all" aria-pressed="true">Все <span data-tool-count="all"></span></button>
-            <button class="filter-btn" type="button" data-tool-filter="agent-core" aria-pressed="false">Agent Core <span data-tool-count="agent-core"></span></button>
-            <button class="filter-btn" type="button" data-tool-filter="system" aria-pressed="false">Система <span data-tool-count="system"></span></button>
-            <button class="filter-btn" type="button" data-tool-filter="other" aria-pressed="false" id="tool-filter-other">Другое <span data-tool-count="other"></span></button>
-            <button class="filter-btn" type="button" data-tool-filter="missing" aria-pressed="false">Не найдены <span data-tool-count="missing"></span></button>
-          </div>
-        </div>
-        <div id="global-tools" class="card-body">
-          <div class="skeleton-stack" aria-hidden="true"><span></span><span></span><span></span></div>
-        </div>
-      </section>
-
-      <section class="card" id="sec-lsp" aria-labelledby="global-lsp-title">
-        <header class="card-head">
-          <div class="card-heading">
-            <h2 id="global-lsp-title">LSP-серверы</h2>
-            <p class="card-desc">Языковые серверы для подсказок и диагностики — общие программы, список команд читается из конфигурации DSH</p>
-          </div>
-          <div class="card-meta">
-            <span id="global-lsp-summary" class="card-meta-text"></span>
-            <button class="btn btn--small" type="button" id="lsp-check-all" data-check-kind="lsp" data-check-agent="dsh" data-check-id="" data-check-label="Проверить все">Проверить все</button>
-          </div>
-        </header>
-        <div id="global-lsp" class="card-body">
-          <div class="skeleton-stack" aria-hidden="true"><span></span><span></span><span></span></div>
-        </div>
-      </section>
-
-      <section class="card" id="sec-formatters" aria-labelledby="formatters-title">
-        <header class="card-head">
-          <div class="card-heading">
-            <h2 id="formatters-title">Форматтеры</h2>
-            <p class="card-desc">Независимые форматтеры из PATH и каталогов agent-core; необязательные отмечены отдельно</p>
-          </div>
-          <div id="formatters-summary" class="card-meta"></div>
-        </header>
-        <div id="formatters-body" class="card-body">
-          <div class="skeleton-stack" aria-hidden="true"><span></span><span></span><span></span></div>
-        </div>
-      </section>
-    </section>
-
-    <section id="panel-dsh" class="panel" role="tabpanel" aria-labelledby="tab-dsh" tabindex="0" hidden data-agent-panel="dsh">
-      <section class="card" id="sec-dsh-profile" aria-labelledby="dsh-profile-title">
-        <header class="card-head">
-          <div class="card-heading">
-            <h2 id="dsh-profile-title">Профиль DSH</h2>
-            <p class="card-desc">Живой профиль плагинов и его шаблон</p>
-          </div>
-          <div id="dsh-profile-summary" class="card-meta"></div>
-        </header>
-        <div class="card-body">
-          <div id="dsh-profile">
-            <div class="skeleton-stack" aria-hidden="true"><span></span><span></span></div>
-          </div>
-          <div class="subsection">
-            <h3>Пакеты</h3>
-            <div id="dsh-plugins">
-              <div class="skeleton-stack" aria-hidden="true"><span></span><span></span></div>
+          <article class="card section-card" id="sec-skills">
+            <header class="section-head">
+              <div class="section-title">
+                <p class="section-index">05</p>
+                <h2>Скиллы</h2>
+              </div>
+              <span class="section-summary" id="skills-summary"></span>
+            </header>
+            <p class="section-desc">Библиотека инструкций в конфиге agent-core. DSH подключает её ссылкой, но каталог остаётся общим, а не частью агента.</p>
+            <div class="toolbar">
+              <div class="toolbar-note" id="skills-note"></div>
+              <label class="search search-sm">
+                <span class="sr-only">Поиск по скиллам</span>
+                <input id="skill-filter" type="search" placeholder="Название или группа" autocomplete="off">
+              </label>
             </div>
-          </div>
-          <div class="subsection">
-            <h3>Бандлы</h3>
-            <div id="dsh-bundles">
-              <div class="skeleton-stack" aria-hidden="true"><span></span><span></span></div>
-            </div>
-          </div>
+            <div id="global-skills" class="skills-wrap" role="region" aria-live="polite" aria-label="Скиллы"></div>
+          </article>
+
+          <article class="card section-card" id="sec-agents">
+            <header class="section-head">
+              <div class="section-title">
+                <p class="section-index">06</p>
+                <h2>AGENTS.md</h2>
+              </div>
+              <span class="section-summary" id="agents-summary"></span>
+            </header>
+            <p class="section-desc">Общие правила для агентов лежат в конфиге agent-core; DSH получает их через ссылку. Это тоже общий слой, а не настройка DSH.</p>
+            <div id="global-agents" class="agents-file"></div>
+          </article>
         </div>
       </section>
 
-      <section class="card" id="sec-dsh-mcp" aria-labelledby="dsh-mcp-title">
-        <header class="card-head">
-          <div class="card-heading">
-            <h2 id="dsh-mcp-title">MCP-серверы</h2>
-            <p class="card-desc">Подключения из живого профиля DSH; бинарники, которые они запускают, остаются в разделе «Общее»</p>
-          </div>
-          <div class="card-meta">
-            <span id="dsh-mcp-summary" class="card-meta-text"></span>
-            <button class="btn btn--small" type="button" id="mcp-check-all" data-check-kind="mcp" data-check-agent="dsh" data-check-id="" data-check-label="Проверить все">Проверить все</button>
-          </div>
-        </header>
-        <div id="dsh-mcp" class="card-body">
-          <div class="skeleton-stack" aria-hidden="true"><span></span><span></span><span></span></div>
+      <section class="panel" id="panel-dsh" role="tabpanel" aria-labelledby="tab-dsh" tabindex="0" hidden>
+        <div class="panel-note">
+          <strong>Только DeepSeek Harness.</strong>
+          <span>Здесь нет общих инструментов, сервисов, скиллов и правил — они в разделе «Общее».</span>
+        </div>
+        <div class="stack">
+          <article class="card section-card" id="sec-dsh-profile">
+            <header class="section-head">
+              <div class="section-title">
+                <p class="section-index">01</p>
+                <h2>Профиль</h2>
+              </div>
+              <span class="section-summary" id="dsh-profile-status"></span>
+            </header>
+            <p class="section-desc">Шаблон в конфиге agent-core и живой профиль, который собирает DSH.</p>
+            <div id="dsh-profile"></div>
+          </article>
+
+          <article class="card section-card" id="sec-dsh-plugins">
+            <header class="section-head">
+              <div class="section-title">
+                <p class="section-index">02</p>
+                <h2>Плагины и бандлы</h2>
+              </div>
+              <span class="section-summary" id="dsh-plugins-summary"></span>
+            </header>
+            <p class="section-desc">Состав профиля: npm-пакеты плагинов и подключённые бандлы. Это внутренности DSH, а не общий инструментарий.</p>
+            <h3 class="subhead">Пакеты</h3>
+            <div id="dsh-plugins" class="table-wrap" role="region" aria-live="polite" aria-label="Таблица плагинов"></div>
+            <h3 class="subhead">Бандлы</h3>
+            <div id="dsh-bundles" class="bundle-list" role="list"></div>
+          </article>
+
+          <article class="card section-card" id="sec-dsh-mcp">
+            <header class="section-head">
+              <div class="section-title">
+                <p class="section-index">03</p>
+                <h2>MCP-подключения</h2>
+              </div>
+              <span class="section-summary" id="dsh-mcp-summary"></span>
+            </header>
+            <p class="section-desc">Как DSH запускает MCP-серверы. Сами бинарники и их установка описаны в разделе «Общее».</p>
+            <div id="dsh-mcp" class="table-wrap" role="region" aria-live="polite" aria-label="Таблица MCP-подключений"></div>
+          </article>
+
+          <article class="card section-card" id="sec-dsh-checks">
+            <header class="section-head">
+              <div class="section-title">
+                <p class="section-index">04</p>
+                <h2>Проверки DSH</h2>
+              </div>
+            </header>
+            <p class="section-desc">Активные проверки, которые запускаются только по кнопке и ничего не меняют.</p>
+            <div id="dsh-tool-checks" class="check-list" role="region" aria-live="polite" aria-label="Проверки DSH"></div>
+          </article>
+
+          <article class="card section-card" id="sec-dsh-home">
+            <header class="section-head">
+              <div class="section-title">
+                <p class="section-index">05</p>
+                <h2>Дом DSH</h2>
+              </div>
+            </header>
+            <p class="section-desc">Где DSH хранит сессии, хранилища и вложения.</p>
+            <div id="dsh-home"></div>
+          </article>
         </div>
       </section>
 
-      <section class="card" id="sec-dsh-skills" aria-labelledby="dsh-skills-title">
-        <header class="card-head">
-          <div class="card-heading">
-            <h2 id="dsh-skills-title">Скиллы</h2>
-            <p class="card-desc">Каталог скиллов в конфиге agent-core и ссылка на него в доме DSH</p>
-          </div>
-          <div id="dsh-skills-summary" class="card-meta"></div>
-        </header>
-        <div class="toolbar">
-          <div class="search-field">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-            <label class="visually-hidden" for="skill-search">Поиск скиллов</label>
-            <input id="skill-search" type="search" placeholder="Поиск по имени или группе…" autocomplete="off" spellcheck="false">
-          </div>
-          <p id="skill-visible-count" class="toolbar-note"></p>
-        </div>
-        <div id="dsh-skills" class="card-body">
-          <div class="skeleton-stack" aria-hidden="true"><span></span><span></span><span></span></div>
+      <section class="panel" id="panel-system" role="tabpanel" aria-labelledby="tab-system" tabindex="0" hidden>
+        <div class="stack">
+          <article class="card section-card">
+            <header class="section-head">
+              <div class="section-title">
+                <p class="section-index">01</p>
+                <h2>Бинарник</h2>
+              </div>
+            </header>
+            <div id="core-binary"></div>
+          </article>
+
+          <article class="card section-card">
+            <header class="section-head">
+              <div class="section-title">
+                <p class="section-index">02</p>
+                <h2>Компоненты</h2>
+              </div>
+              <span class="section-summary" id="core-components-summary"></span>
+            </header>
+            <div id="core-components" class="table-wrap" role="region" aria-live="polite" aria-label="Таблица компонентов"></div>
+          </article>
+
+          <article class="card section-card">
+            <header class="section-head">
+              <div class="section-title">
+                <p class="section-index">03</p>
+                <h2>Lock и аудит</h2>
+              </div>
+              <span class="section-summary" id="core-lock-summary"></span>
+            </header>
+            <div id="core-lock"></div>
+          </article>
+
+          <article class="card section-card">
+            <header class="section-head">
+              <div class="section-title">
+                <p class="section-index">04</p>
+                <h2>Пути</h2>
+              </div>
+            </header>
+            <div id="core-paths" class="paths-list"></div>
+          </article>
+
+          <article class="card section-card">
+            <header class="section-head">
+              <div class="section-title">
+                <p class="section-index">05</p>
+                <h2>Как читать состояния</h2>
+              </div>
+            </header>
+            <dl class="glossary">
+              <div><dt><span class="status status-ok">сходится</span></dt><dd>Файл на месте и совпадает с ожидаемым состоянием.</dd></div>
+              <div><dt><span class="status status-warn">расхождение</span></dt><dd>Файл есть, но отличается от шаблона или поколения.</dd></div>
+              <div><dt><span class="status status-err">не найдено</span></dt><dd>Ожидаемый файл или команда отсутствует.</dd></div>
+              <div><dt><span class="status status-neutral">не проверялось</span></dt><dd>Для проверки нажмите кнопку рядом или «Проверить все».</dd></div>
+            </dl>
+          </article>
         </div>
       </section>
 
-      <section class="card" id="sec-dsh-agents" aria-labelledby="dsh-agents-title">
-        <header class="card-head">
-          <div class="card-heading">
-            <h2 id="dsh-agents-title">AGENTS.md</h2>
-            <p class="card-desc">Файл инструкций агента и его ссылка в доме DSH</p>
-          </div>
-          <div id="dsh-agents-summary" class="card-meta"></div>
-        </header>
-        <div id="dsh-agents" class="card-body">
-          <div class="skeleton-stack" aria-hidden="true"><span></span><span></span></div>
-        </div>
-      </section>
-
-      <section class="card" id="sec-dsh-checks" aria-labelledby="dsh-tool-checks-title">
-        <header class="card-head">
-          <div class="card-heading">
-            <h2 id="dsh-tool-checks-title">Проверки DSH</h2>
-            <p class="card-desc">Ручной запуск проверок инструментов DSH; MCP и LSP проверяются в своих разделах</p>
-          </div>
-        </header>
-        <div id="dsh-tool-checks" class="card-body">
-          <div class="skeleton-stack" aria-hidden="true"><span></span><span></span></div>
-        </div>
-      </section>
-
-      <section class="card" id="sec-dsh-home" aria-labelledby="dsh-home-title">
-        <header class="card-head">
-          <div class="card-heading">
-            <h2 id="dsh-home-title">Дом DSH</h2>
-            <p class="card-desc">Каталог DSH_HOME: сессии, хранилища и вложения</p>
-          </div>
-          <div id="dsh-home-summary" class="card-meta"></div>
-        </header>
-        <div id="dsh-home" class="card-body">
-          <div class="skeleton-stack" aria-hidden="true"><span></span><span></span></div>
-        </div>
-      </section>
-    </section>
-
-    <section id="panel-system" class="panel" role="tabpanel" aria-labelledby="tab-system" tabindex="0" hidden>
-      <section class="card" id="sec-core-binary" aria-labelledby="binary-title">
-        <header class="card-head">
-          <div class="card-heading">
-            <h2 id="binary-title">Запущенный agent-core</h2>
-            <p class="card-desc">Версия, режим и откуда запущена панель</p>
-          </div>
-        </header>
-        <div id="core-binary" class="card-body">
-          <div class="skeleton-stack" aria-hidden="true"><span></span><span></span><span></span></div>
-        </div>
-      </section>
-
-      <section class="card" id="sec-components" aria-labelledby="components-title">
-        <header class="card-head">
-          <div class="card-heading">
-            <h2 id="components-title">Компоненты и файлы</h2>
-            <p class="card-desc">Что должно быть на диске и что с этим на самом деле</p>
-          </div>
-          <div id="components-summary" class="card-meta"></div>
-        </header>
-        <div id="core-components" class="card-body">
-          <div class="skeleton-stack" aria-hidden="true"><span></span><span></span><span></span></div>
-        </div>
-      </section>
-
-      <section class="card" id="sec-lock" aria-labelledby="lock-title">
-        <header class="card-head">
-          <div class="card-heading">
-            <h2 id="lock-title">Lock</h2>
-            <p class="card-desc">Снимок версий и отпечатков для сверки с диском</p>
-          </div>
-          <div id="lock-summary" class="card-meta"></div>
-        </header>
-        <div id="core-lock" class="card-body">
-          <div class="skeleton-stack" aria-hidden="true"><span></span><span></span></div>
-        </div>
-      </section>
-
-      <details class="card disclosure" id="paths-card">
-        <summary class="card-head">
-          <span class="card-heading">
-            <span class="card-title">Все пути на диске</span>
-            <span class="card-desc">Конфиг, данные, состояние, кэш и живые файлы DSH</span>
-          </span>
-          <span id="paths-summary" class="card-meta"></span>
-          <span class="chevron" aria-hidden="true"></span>
-        </summary>
-        <div id="core-paths" class="card-body">
-          <div class="skeleton-stack" aria-hidden="true"><span></span><span></span><span></span></div>
-        </div>
-      </details>
-
-      <details class="card disclosure" id="glossary-card">
-        <summary class="card-head">
-          <span class="card-heading">
-            <span class="card-title">Термины простыми словами</span>
-            <span class="card-desc">Что значат lock, сверка, MCP, LSP и другие слова на панели</span>
-          </span>
-          <span class="chevron" aria-hidden="true"></span>
-        </summary>
-        <div class="card-body pad">
-          <dl class="glossary-list">
-            <div class="glossary-item"><dt>Общее</dt><dd>Программы, LSP-серверы и форматтеры, которые не принадлежат DSH: ими можно пользоваться из любого агента и проекта.</dd></div>
-            <div class="glossary-item"><dt>Манифест</dt><dd>Список общих инструментов и настроек, которые agent-core должен поддерживать и устанавливать.</dd></div>
-            <div class="glossary-item"><dt>DSH</dt><dd>DeepSeek Harness: агентская среда со своим живым профилем, MCP-подключениями и скиллами.</dd></div>
-            <div class="glossary-item"><dt>Шаблон и живой профиль</dt><dd>Шаблон — эталон в конфиге. Живой профиль — собранная копия для DSH; <code>agent-core sync</code> и <code>render</code> пересобирают её из шаблона.</dd></div>
-            <div class="glossary-item"><dt>Сверка</dt><dd>Сравнение ожидаемого состояния с фактическим на диске. «Расходится» — есть отличия, «отсутствует» — не найдено.</dd></div>
-            <div class="glossary-item"><dt>Lock</dt><dd>Зафиксированный снимок версий и отпечатков. Расхождение с lock значит, что после фиксации что-то изменилось.</dd></div>
-            <div class="glossary-item"><dt>MCP</dt><dd>Протокол подключения внешних инструментов и серверов к агенту. Принадлежность к DSH — это подключение, а не способ установки бинарника.</dd></div>
-            <div class="glossary-item"><dt>LSP</dt><dd>Языковые серверы: подсказки, диагностика ошибок и переходы по коду. Общие инструменты, не часть DSH.</dd></div>
-            <div class="glossary-item"><dt>Плагин и бандл</dt><dd>Плагин расширяет DSH. Бандл — упакованный набор плагинов и правок конфигурации, подключаемый к профилю.</dd></div>
-            <div class="glossary-item"><dt>Скилл</dt><dd>Папка с инструкциями, которую агент подключает и читает по мере необходимости.</dd></div>
-            <div class="glossary-item"><dt>Дом DSH</dt><dd>Каталог <code>DSH_HOME</code>: профили, сессии, настройки, хранилища и вложения.</dd></div>
-            <div class="glossary-item"><dt>Тип инструмента</dt><dd>Способ установки: npm, uv, release, binary или link.</dd></div>
-          </dl>
-        </div>
-      </details>
-    </section>
+    </div>
 
     <footer class="page-footer">
-      <span id="footer-updated">—</span>
-      <span>Данные не покидают локальную машину</span>
+      <span>Снимок от <span id="generated">—</span></span>
+      <span>Только чтение · активные проверки по кнопке</span>
     </footer>
   </main>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 </body>
 </html>

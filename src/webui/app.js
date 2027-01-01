@@ -5,63 +5,55 @@
   const $ = (id) => document.getElementById(id);
   const THEME_KEY = "agent-core-theme";
 
-  const TABS = {
+  const TABS = ["overview", "general", "dsh", "system"];
+  const TAB_HEADINGS = {
     overview: {
+      kicker: "agent-core / состояние",
       title: "Обзор",
-      subtitle: "Что где лежит и что требует внимания",
-      panel: "panel-overview",
+      subtitle: "Коротко о том, что установлено, что подключено и где искать расхождения.",
+      crumb: "Обзор"
     },
     general: {
+      kicker: "agent-core / общее",
       title: "Общее",
-      subtitle: "Общие CLI, LSP-серверы и форматтеры — не зависят от DSH.",
-      panel: "panel-general",
+      subtitle: "Инструменты, сервисы, LSP, форматтеры, скиллы и правила, которые не привязаны к конкретному агенту.",
+      crumb: "Общее"
     },
     dsh: {
-      title: "DSH",
-      subtitle: "Профиль, MCP-подключения, скиллы и инструкции DeepSeek Harness.",
-      panel: "panel-dsh",
+      kicker: "agent-core / агенты / dsh",
+      title: "DeepSeek Harness",
+      subtitle: "Только внутренности DSH: профиль, плагины, MCP-подключения, проверки и дом.",
+      crumb: "DSH"
     },
     system: {
+      kicker: "agent-core / платформа",
       title: "Система",
-      subtitle: "Запущенный agent-core, компоненты, lock и пути на диске.",
-      panel: "panel-system",
-    },
+      subtitle: "Сам agent-core: бинарник, компоненты, lock-файл и раскладка путей.",
+      crumb: "Система"
+    }
   };
 
-  const LINK_INFO = {
-    inline: ["ok", "на месте"],
-    linked: ["ok", "ссылка рабочая"],
-    missing: ["warn", "не найдено"],
-    unreadable: ["err", "нет доступа"],
-    "not-a-link": ["warn", "не ссылка"],
-    broken: ["err", "битая ссылка"],
+  const PATCH_STATES = {
+    missing: { text: "отсутствует", tone: "err" },
+    same: { text: "совпадает с шаблоном", tone: "ok" },
+    stale: { text: "устарел", tone: "warn" },
+    foreign: { text: "изменён вне шаблона", tone: "warn" }
   };
 
-  const PATCH_INFO = {
-    same: ["ok", "совпадает с шаблоном"],
-    missing: ["warn", "патча нет"],
-    stale: ["warn", "отличается от шаблона"],
-    foreign: ["err", "нет подходящего шаблона"],
+  const DEP_STATUS = {
+    ok: { text: "совпадает", tone: "ok" },
+    missing_in_live: { text: "нет в профиле", tone: "err" },
+    extra_in_live: { text: "только в профиле", tone: "warn" },
+    version_drift: { text: "версии разные", tone: "warn" }
   };
 
-  const PROFILE_STATUS = {
-    ok: ["ok", "совпадает"],
-    missing_in_live: ["err", "нет в живом профиле"],
-    extra_in_live: ["warn", "только в живом профиле"],
-    version_drift: ["warn", "версия отличается"],
-  };
-
-  const PLAN_STATE = {
-    OK: ["ok", "совпадает"],
-    MISSING: ["err", "отсутствует"],
-    DRIFT: ["warn", "расходится"],
-  };
-
-  const AUDIT_STATE = {
-    OK: ["ok", "совпадает"],
-    MISSING: ["err", "нет на диске"],
-    VERSION: ["warn", "версия отличается"],
-    CHANGED: ["warn", "файл изменён"],
+  const LINK_STATES = {
+    linked: { text: "подключено", tone: "ok" },
+    inline: { text: "рядом с DSH", tone: "ok" },
+    missing: { text: "ссылка не создана", tone: "warn" },
+    broken: { text: "ссылка сломана", tone: "err" },
+    "not-a-link": { text: "на месте ссылки файл", tone: "warn" },
+    unreadable: { text: "ссылка не читается", tone: "err" }
   };
 
   const PATH_ROWS = [
@@ -70,2083 +62,1715 @@
     ["state", "Состояние"],
     ["cache", "Кэш"],
     ["dsh_home", "Дом DSH"],
-    ["manifest", "Рабочий манифест"],
-    ["lock", "Lock"],
-    ["profile", "Живой профиль DSH"],
-    ["template_manifest", "Шаблон манифеста"],
-    ["template_patch", "Шаблон патча DSH"],
-    ["live_manifest", "Живой package.json DSH"],
-    ["live_patch", "Живой патч DSH"],
-    ["env_file", "Файл окружения (не читается)"],
+    ["manifest", "Манифест инструментов"],
+    ["lock", "Lock-файл"],
+    ["profile", "Профиль DSH"],
+    ["template_manifest", "Шаблон package.json"],
+    ["template_patch", "Шаблон патча"],
+    ["live_manifest", "Живой package.json"],
+    ["live_patch", "Живой патч"],
+    ["env_file", "Файл окружения"],
     ["skills_dir", "Каталог скиллов"],
-    ["live_skills", "Скиллы в доме DSH"],
+    ["live_skills", "Скиллы в DSH"],
     ["agents_file", "AGENTS.md"],
-    ["live_agents", "AGENTS.md в доме DSH"],
+    ["live_agents", "AGENTS.md в DSH"]
   ];
 
   const state = {
     overview: null,
     tab: "overview",
     loading: false,
-    loadError: "",
-    toolQuery: "",
-    toolFilter: "all",
-    skillQuery: "",
+    error: "",
+    theme: "light",
     checks: new Map(),
-    firstLoaded: false,
+    tools: { filter: "all", query: "" },
+    lsp: { query: "" },
+    formatters: { query: "" },
+    skills: { query: "" }
   };
 
-  let liveRegion = null;
+  let toastTimer = null;
 
-  /* ---------- DOM helpers ---------- */
-
-  function h(tag, cls, text) {
-    const node = document.createElement(tag);
-    if (cls) node.className = cls;
-    if (text !== undefined && text !== null) node.textContent = text;
-    return node;
+  function esc(value) {
+    return String(value ?? "").replace(/[&<>"']/g, (ch) => ({
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#39;"
+    }[ch]));
   }
 
-  function clear(node) {
-    while (node.firstChild) node.removeChild(node.firstChild);
-    return node;
-  }
-
-  function codePath(value) {
-    return h("code", "path", value || "—");
-  }
-
-  function badge(text, tone) {
-    return h("span", `badge badge--${tone}`, text);
-  }
-
-  function statusNode(label, tone = "neutral") {
-    return h("span", `status status--${tone}`, label);
+  function pathHtml(value) {
+    return esc(value).replace(/\//g, "/<wbr>");
   }
 
   function plural(n, one, few, many) {
     const abs = Math.abs(n) % 100;
     const last = abs % 10;
-    if (abs > 10 && abs < 20) return many;
+    if (abs >= 11 && abs <= 19) return many;
     if (last === 1) return one;
     if (last >= 2 && last <= 4) return few;
     return many;
   }
 
   function formatDuration(ms) {
-    if (typeof ms !== "number" || !isFinite(ms)) return "";
+    if (typeof ms !== "number" || !Number.isFinite(ms)) return "";
     if (ms < 1000) return `${Math.round(ms)} мс`;
-    return `${(ms / 1000).toFixed(1)} с`;
+    return `${(ms / 1000).toFixed(1).replace(".", ",")} с`;
+  }
+
+  function formatBytes(size) {
+    if (typeof size !== "number" || !Number.isFinite(size)) return "—";
+    if (size < 1024) return `${size} Б`;
+    return `${(size / 1024).toFixed(1).replace(".", ",")} КБ`;
   }
 
   function formatTime(iso) {
     if (!iso) return "—";
-    const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return iso;
-    try {
-      return new Intl.DateTimeFormat("ru-RU", {
-        day: "numeric",
-        month: "short",
-        hour: "2-digit",
-        minute: "2-digit",
-      }).format(d);
-    } catch (_err) {
-      return d.toLocaleString();
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) return "—";
+    return date.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+  }
+
+  function formatDateTime(iso) {
+    if (!iso) return "—";
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) return "—";
+    return date.toLocaleString("ru-RU", {
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit"
+    });
+  }
+
+  function truncate(text, max) {
+    const value = String(text ?? "");
+    return value.length > max ? `${value.slice(0, max - 1)}…` : value;
+  }
+
+  function linkInfo(stateName) {
+    return LINK_STATES[stateName] || { text: stateName || "неизвестно", tone: "warn" };
+  }
+
+  function statusBadge(text, tone, extraClass = "") {
+    return `<span class="status status-${tone}${extraClass ? ` ${extraClass}` : ""}">${esc(text)}</span>`;
+  }
+
+  function originFrom(manager, exists = true) {
+    const value = String(manager || "");
+    if (!value) {
+      return exists ? { name: "система", cls: "origin-system", detail: "PATH" } : null;
+    }
+    switch (value) {
+      case "agent":
+      case "npm":
+      case "uv":
+      case "link":
+        return { name: "agent-core", cls: "origin-agent", detail: `манифест · ${value}` };
+      case "nix-profile":
+        return { name: "система", cls: "origin-system", detail: "Nix profile" };
+      case "nix-system":
+      case "nix":
+        return { name: "система", cls: "origin-system", detail: "Nix (система)" };
+      case "user":
+        return { name: "система", cls: "origin-system", detail: "пользовательский путь" };
+      case "path":
+        return { name: "система", cls: "origin-system", detail: "PATH" };
+      default:
+        return { name: "система", cls: "origin-system", detail: value };
     }
   }
 
-  function announce(message) {
-    if (!liveRegion) return;
-    liveRegion.textContent = "";
-    window.setTimeout(() => {
-      liveRegion.textContent = message;
-    }, 30);
+  function originHTML(manager, exists = true) {
+    const info = originFrom(manager, exists);
+    if (!info) return `<span class="cell-path">—</span>`;
+    return `<span class="origin ${info.cls}">${esc(info.name)}</span><div class="origin-detail">${esc(info.detail)}</div>`;
   }
 
-  function statList(dl, rows) {
-    clear(dl);
-    rows.forEach((row) => {
-      const wrap = h("div", "stat-row");
-      wrap.append(h("dt", null, row.label));
-      const dd = h("dd");
-      if (row.value instanceof Node) dd.append(row.value);
-      else dd.textContent = row.value == null || row.value === "" ? "—" : String(row.value);
-      if (row.tone) dd.className = `is-${row.tone}`;
-      wrap.append(dd);
-      dl.append(wrap);
+  function toolOrigin(tool) {
+    const manager = tool.manager || "";
+    if (["agent", "npm", "uv", "link"].includes(manager)) return "agent";
+    return "system";
+  }
+
+  function emptyBlock(text) {
+    return `<div class="empty">${esc(text)}</div>`;
+  }
+
+  function readJSON(response) {
+    return response.json().catch(() => ({})).then((data) => {
+      if (!response.ok) {
+        throw new Error(data.error || `HTTP ${response.status}`);
+      }
+      return data;
     });
   }
 
-  function factsGrid(items, cols) {
-    const dl = h("dl", cols === 3 ? "facts-grid facts-grid--3" : "facts-grid");
-    items.forEach((item) => {
-      const wrap = h("div", "fact");
-      wrap.append(h("dt", "fact-label", item.label));
-      const dd = h("dd", "fact-value");
-      if (item.value instanceof Node) dd.append(item.value);
-      else dd.textContent = item.value == null || item.value === "" ? "—" : String(item.value);
-      wrap.append(dd);
-      dl.append(wrap);
-    });
-    return dl;
-  }
-
-  function table(headers, rows) {
-    const wrap = h("div", "table-wrap");
-    const t = h("table", "data-table");
-    const thead = h("thead");
-    const headRow = h("tr");
-    headers.forEach((title) => headRow.append(h("th", null, title)));
-    thead.append(headRow);
-    t.append(thead);
-
-    const tbody = h("tbody");
-    rows.forEach((cells) => {
-      const tr = h("tr");
-      cells.forEach((cell, i) => {
-        const td = h("td");
-        td.dataset.label = headers[i];
-        if (cell instanceof Node) td.append(cell);
-        else td.textContent = cell == null || cell === "" ? "—" : String(cell);
-        tr.append(td);
-      });
-      tbody.append(tr);
-    });
-    t.append(tbody);
-    wrap.append(t);
-    return wrap;
-  }
-
-  function stack(...nodes) {
-    const box = h("div", "cell-stack");
-    nodes.filter(Boolean).forEach((node) => box.append(node));
-    return box;
-  }
-
-  function nameCell(name, sub, extra) {
-    const box = h("div", "name-cell");
-    const title = h("span", null, name || "—");
-    box.append(title);
-    if (extra) box.append(extra);
-    const wrap = h("div");
-    wrap.append(box);
-    if (sub) wrap.append(h("div", "cell-sub", sub));
-    return wrap;
-  }
-
-  function hint(content, tone) {
-    const box = h("div", tone ? `hint hint--${tone}` : "hint");
-    if (content instanceof Node) box.append(content);
-    else box.textContent = content;
-    return box;
-  }
-
-  function emptyBlock(title, text, actionLabel, onAction) {
-    const box = h("div", "empty");
-    box.append(h("span", "empty-mark", "—"), h("h3", null, title), h("p", null, text));
-    if (actionLabel && typeof onAction === "function") {
-      const btn = h("button", "btn btn--small", actionLabel);
-      btn.type = "button";
-      btn.addEventListener("click", onAction);
-      box.append(btn);
-    }
-    return box;
-  }
-
-  function clearMeta(id) {
-    const el = $(id);
-    if (el) clear(el);
-    return el;
-  }
-
-  /* ---------- Theme ---------- */
+  /* ───────────── Тема и уведомления ───────────── */
 
   function applyTheme(theme, persist) {
-    const value = theme === "light" ? "light" : "dark";
+    const value = theme === "dark" ? "dark" : "light";
+    state.theme = value;
     document.documentElement.dataset.theme = value;
-    const btn = $("theme-toggle");
-    const target = value === "dark" ? "светлую" : "тёмную";
-    if (btn) {
-      btn.title = `Включить ${target} тему`;
-      btn.setAttribute("aria-label", `Включить ${target} тему`);
+    const isDark = value === "dark";
+    const label = $("theme-label");
+    const icon = $("theme-icon");
+    const button = $("theme-toggle");
+    if (label) label.textContent = isDark ? "Светлая тема" : "Тёмная тема";
+    if (icon) icon.textContent = isDark ? "☀" : "☾";
+    if (button) {
+      button.setAttribute(
+        "aria-label",
+        isDark ? "Включить светлую тему" : "Включить тёмную тему"
+      );
     }
     if (persist) {
       try {
-        window.localStorage.setItem(THEME_KEY, value);
-      } catch (_err) {
-        /* localStorage может быть недоступен */
+        localStorage.setItem(THEME_KEY, value);
+      } catch {
+        /* localStorage may be unavailable */
       }
     }
   }
 
   function initTheme() {
-    let saved = "";
+    let stored = "";
     try {
-      saved = window.localStorage.getItem(THEME_KEY) || "";
-    } catch (_err) {
-      saved = "";
+      stored = localStorage.getItem(THEME_KEY) || "";
+    } catch {
+      stored = "";
     }
-    applyTheme(saved === "dark" ? "dark" : "light", false);
-  }
-
-  /* ---------- Tabs ---------- */
-
-  function setTab(tab, options = {}) {
-    if (!TABS[tab]) return;
-    state.tab = tab;
-    const tabs = Array.from(document.querySelectorAll('#tablist [role="tab"]'));
-    tabs.forEach((btn) => {
-      const active = btn.dataset.tab === tab;
-      btn.setAttribute("aria-selected", active ? "true" : "false");
-      btn.tabIndex = active ? 0 : -1;
-    });
-    Object.keys(TABS).forEach((key) => {
-      const panel = $(TABS[key].panel);
-      if (panel) panel.hidden = key !== tab;
-    });
-    const meta = TABS[tab];
-    if ($("page-eyebrow")) $("page-eyebrow").textContent = meta.eyebrow;
-    if ($("page-title")) $("page-title").textContent = meta.title;
-    if ($("page-subtitle")) $("page-subtitle").textContent = meta.subtitle;
-    document.title = `${meta.title} — agent-core`;
-
-    if (options.updateHash !== false) {
-      const next = `#${tab}`;
-      if (window.location.hash !== next) {
-        window.history.replaceState(null, "", next);
-      }
-    }
-    if (options.focusPanel) {
-      const panel = $(meta.panel);
-      if (panel) panel.focus({ preventScroll: true });
-    }
-    if (options.scroll) {
-      window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? "auto" : "smooth" });
-    }
-  }
-
-  function prefersReducedMotion() {
-    return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
-  }
-
-  function scrollToSection(id) {
-    const el = $(id);
-    if (!el) return;
-    el.scrollIntoView({ block: "start", behavior: prefersReducedMotion() ? "auto" : "smooth" });
-  }
-
-  function handleHashChange() {
-    const tab = tabFromHash();
-    if (!tab) return;
-    const changed = tab !== state.tab;
-    if (changed) setTab(tab, { updateHash: false });
-    const id = decodeURIComponent(window.location.hash ? window.location.hash.slice(1) : "");
-    if (id && id !== tab && $(id)) {
-      window.requestAnimationFrame(() => scrollToSection(id));
-    } else if (changed) {
-      window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? "auto" : "smooth" });
-    }
-  }
-
-  function initTabs() {
-    const tablist = $("tablist");
-    if (!tablist) return;
-    tablist.addEventListener("click", (event) => {
-      const btn = event.target.closest('[role="tab"]');
-      if (!btn || !tablist.contains(btn)) return;
-      setTab(btn.dataset.tab, {});
-    });
-    tablist.addEventListener("keydown", (event) => {
-      const tabs = Array.from(tablist.querySelectorAll('[role="tab"]'));
-      const current = document.activeElement;
-      const index = tabs.indexOf(current);
-      if (index < 0) return;
-      let next = null;
-      switch (event.key) {
-        case "ArrowDown":
-        case "ArrowRight":
-          next = (index + 1) % tabs.length;
-          break;
-        case "ArrowUp":
-        case "ArrowLeft":
-          next = (index - 1 + tabs.length) % tabs.length;
-          break;
-        case "Home":
-          next = 0;
-          break;
-        case "End":
-          next = tabs.length - 1;
-          break;
-        default:
-          return;
-      }
-      event.preventDefault();
-      const target = tabs[next];
-      setTab(target.dataset.tab, {});
-      target.focus();
-    });
-  }
-
-  function tabFromHash() {
-    const id = window.location.hash ? window.location.hash.slice(1) : "";
-    if (!id) return null;
-    if (TABS[id]) return id;
-    const panelKey = id.replace(/^panel-/, "");
-    if (TABS[panelKey] && TABS[panelKey].panel === id) return panelKey;
-    const direct = $(id);
-    if (!direct) return null;
-    if (direct.classList.contains("panel")) {
-      const key = Object.keys(TABS).find((name) => TABS[name].panel === id);
-      return key || null;
-    }
-    const panel = direct.closest(".panel");
-    if (!panel) return null;
-    return Object.keys(TABS).find((name) => TABS[name].panel === panel.id) || null;
-  }
-
-  /* ---------- Data loading ---------- */
-
-  function hideBanner() {
-    const banner = $("banner");
-    if (!banner) return;
-    banner.hidden = true;
-    clear(banner);
-  }
-
-  function showBanner(message) {
-    const banner = $("banner");
-    if (!banner) return;
-    clear(banner);
-    banner.hidden = false;
-    const text = h("span", null, message);
-    const close = h("button", "banner-close", "×");
-    close.type = "button";
-    close.setAttribute("aria-label", "Закрыть сообщение");
-    close.addEventListener("click", hideBanner);
-    banner.append(text, close);
-  }
-
-  async function fetchJSON(path, options) {
-    let response;
-    try {
-      response = await window.fetch(path, {
-        cache: "no-store",
-        ...options,
-      });
-    } catch (_err) {
-      throw new Error("Нет соединения с локальным сервером agent-core.");
-    }
-    const raw = await response.text();
-    let data = null;
-    if (raw) {
-      try {
-        data = JSON.parse(raw);
-      } catch (_err) {
-        data = null;
-      }
-    }
-    if (!response.ok) {
-      const message =
-        (data && (data.error || data.message)) || `Сервер ответил ошибкой ${response.status}.`;
-      throw new Error(message);
-    }
-    return data;
-  }
-
-  async function loadOverview(manual) {
-    if (state.loading) return;
-    state.loading = true;
-    state.loadError = "";
-    updateRefresh();
-    if (!state.overview) updateHealth();
-    try {
-      const data = await fetchJSON("/api/overview");
-      state.overview = data || {};
-      state.checks = new Map();
-      hideBanner();
-      renderAll();
-      if (!state.firstLoaded) {
-        state.firstLoaded = true;
-        const hash = window.location.hash ? window.location.hash.slice(1) : "";
-        if (hash && hash !== "main" && !hash.startsWith("panel-")) {
-          window.setTimeout(() => scrollToSection(hash), 0);
-        }
-      }
-    } catch (err) {
-      state.loadError = err && err.message ? err.message : "неизвестная ошибка";
-      showBanner(`Не удалось получить состояние: ${state.loadError}`);
-      if (!state.overview) renderFatalError(state.loadError);
-      updateHealth();
-      updateFlags();
-    } finally {
-      state.loading = false;
-      updateRefresh();
-      if (state.overview) updateHealth();
-    }
-    if (manual) announce("Данные обновлены.");
-  }
-
-  function updateRefresh() {
-    const btn = $("refresh");
-    if (!btn) return;
-    btn.disabled = state.loading;
-    btn.classList.toggle("is-spinning", state.loading);
-    if (state.loading) btn.setAttribute("aria-busy", "true");
-    else btn.removeAttribute("aria-busy");
-    const label = btn.querySelector(".btn-label");
-    if (label) label.textContent = state.loading ? "Загрузка…" : "Обновить";
-  }
-
-  function renderFatalError(message) {
-    showBanner(`Не удалось получить состояние: ${message}`);
-    const containers = [
-      "overview-general-stats",
-      "overview-dsh-stats",
-      "overview-issues",
-      "overview-system",
-      "global-tools",
-      "global-lsp",
-      "formatters-body",
-      "dsh-profile",
-      "dsh-plugins",
-      "dsh-bundles",
-      "dsh-mcp",
-      "dsh-skills",
-      "dsh-agents",
-      "dsh-tool-checks",
-      "dsh-home",
-      "core-binary",
-      "core-components",
-      "core-lock",
-      "core-paths",
-    ];
-    containers.forEach((id) => {
-      const el = $(id);
-      if (!el) return;
-      clear(el);
-      if (el.tagName === "DL") {
-        el.append(hint("Нет данных: панель не ответила.", "err"));
-      } else {
-        el.append(
-          emptyBlock(
-            "Нет данных",
-            "Не удалось связаться с панелью agent-core. Проверьте, что процесс запущен, и нажмите «Обновить».",
-          ),
-        );
-      }
-    });
-    ["overview-general-stats", "overview-dsh-stats"].forEach((id) => {
-      const el = $(id);
-      if (el && el.tagName === "DL") {
-        clear(el);
-        el.append(hint("Нет данных.", "err"));
-      }
-    });
-    [
-      "issues-count",
-      "tools-summary",
-      "global-lsp-summary",
-      "formatters-summary",
-      "dsh-profile-summary",
-      "dsh-mcp-summary",
-      "dsh-skills-summary",
-      "dsh-agents-summary",
-      "dsh-home-summary",
-      "components-summary",
-      "lock-summary",
-      "paths-summary",
-      "skill-visible-count",
-    ].forEach((id) => {
-      const el = $(id);
-      if (el) el.textContent = "";
-    });
-    const meta = $("meta-updated");
-    if (meta) meta.textContent = "данные не получены";
-    const footer = $("footer-updated");
-    if (footer) footer.textContent = "Нет данных";
-  }
-
-  /* ---------- Overview ---------- */
-
-  function getDshAgent() {
-    const agents = (state.overview && state.overview.agents) || [];
-    return agents.find((a) => a.id === "dsh") || agents[0] || null;
-  }
-
-  function linkInfo(value) {
-    return LINK_INFO[value] || ["neutral", value || "неизвестно"];
-  }
-
-  function goodLink(value) {
-    const info = linkInfo(value);
-    return info[0] === "ok";
-  }
-
-  function linkBadge(value) {
-    const [tone, label] = linkInfo(value);
-    return badge(label, tone === "neutral" ? "neutral" : tone);
-  }
-
-  function failedChecks() {
-    return Array.from(state.checks.values()).filter(
-      (r) => r && (r.status === "failed" || r.status === "timeout"),
-    );
-  }
-
-  function classifyWarning(text) {
-    const s = String(text || "").toLowerCase();
-    if (s.includes("lsp") || s.includes("форматтер") || s.includes("formatter")) return "general";
-    if (
-      s.includes("инструмент") ||
-      s.includes("tool") ||
-      s.includes("манифест") ||
-      s.includes("manifest")
-    ) {
-      return "general";
-    }
-    if (
-      s.includes("dsh") ||
-      s.includes("профил") ||
-      s.includes("mcp") ||
-      s.includes("плагин") ||
-      s.includes("бандл") ||
-      s.includes("скилл") ||
-      s.includes("agents")
-    ) {
-      return "dsh";
-    }
-    return "system";
-  }
-
-  function sectionForWarning(text) {
-    const s = String(text || "").toLowerCase();
-    if (s.includes("lsp")) return "sec-lsp";
-    if (s.includes("форматтер") || s.includes("formatter")) return "sec-formatters";
-    if (s.includes("mcp")) return "sec-dsh-mcp";
-    if (s.includes("скилл") || s.includes("skill")) return "sec-dsh-skills";
-    if (s.includes("agents") || s.includes("инструкц")) return "sec-dsh-agents";
-    if (s.includes("lock") || s.includes("аудит")) return "sec-lock";
-    if (
-      s.includes("профил") ||
-      s.includes("патч") ||
-      s.includes("плагин") ||
-      s.includes("бандл") ||
-      s.includes("dsh")
-    ) {
-      return "sec-dsh-profile";
-    }
-    if (s.includes("манифест") || s.includes("инструмент") || s.includes("tool")) return "sec-tools";
-    return "sec-components";
-  }
-
-  function tabLabel(tab) {
-    if (tab === "general") return "Общее";
-    if (tab === "dsh") return "DSH";
-    if (tab === "system") return "Система";
-    return "Обзор";
-  }
-
-  function sectionForCheck(result) {
-    if (result.kind === "lsp") return "sec-lsp";
-    if (result.kind === "mcp") return "sec-dsh-mcp";
-    if (result.kind === "agent_tool") return "sec-dsh-checks";
-    return "sec-tools";
-  }
-
-  function shortList(names, limit = 5) {
-    const shown = names.slice(0, limit).join(", ");
-    return names.length > limit ? `${shown} и ещё ${names.length - limit}` : shown;
-  }
-
-  function derivedIssues() {
-    const ov = state.overview;
-    if (!ov) return [];
-    const issues = [];
-    const global = ov.global || {};
-    const tools = global.tools || [];
-    const lsp = global.lsp || [];
-
-    const missingTools = tools.filter((t) => !t.exists);
-    if (missingTools.length) {
-      issues.push({
-        text: `Не найдены инструменты: ${shortList(missingTools.map((t) => t.name || "—"))}`,
-        detail: `${missingTools.length} ${plural(missingTools.length, "запись есть", "записи есть", "записей есть")} в манифесте, но файла на диске нет. Откройте «Общее → Инструменты» и выполните sync.`,
-        tab: "general",
-        section: "sec-tools",
-        severity: "warn",
-      });
-    }
-    const missingLsp = lsp.filter((t) => !t.available);
-    if (missingLsp.length) {
-      issues.push({
-        text: `Не найдены LSP-серверы: ${shortList(missingLsp.map((t) => t.name || t.id || "—"))}`,
-        detail: "Команда не найдена в PATH. Проверьте установку или список LSP в конфигурации DSH. Это общие серверы, не часть DSH.",
-        tab: "general",
-        section: "sec-lsp",
-        severity: "warn",
-      });
-    }
-
-    const agent = getDshAgent();
-    if (!agent) {
-      issues.push({
-        text: "Агент DSH не найден в конфигурации",
-        detail: "Вкладка DSH не может показать профиль. Проверьте рабочий конфиг agent-core.",
-        tab: "dsh",
-        section: "sec-dsh-profile",
-        severity: "warn",
-      });
-    } else {
-      const profile = agent.profile || {};
-      if (!profile.in_sync) {
-        const deps = profile.dependencies || [];
-        const bundles = profile.bundles || [];
-        const depDrift = deps.filter((d) => d.status !== "ok");
-        const bundleDrift = bundles.filter((b) => b.status !== "ok");
-        const patch = PATCH_INFO[profile.patch_code] || ["neutral", profile.patch_code || "неизвестно"];
-        const reasons = [];
-        if (!profile.deployed) reasons.push("живой профиль не развёрнут");
-        if (depDrift.length) {
-          reasons.push(
-            `пакеты: ${shortList(depDrift.map((d) => d.name || "—"))} (${depDrift.length})`,
-          );
-        }
-        if (bundleDrift.length) {
-          reasons.push(
-            `бандлы: ${shortList(bundleDrift.map((b) => b.name || "—"))} (${bundleDrift.length})`,
-          );
-        }
-        if (profile.patch_code && profile.patch_code !== "same") {
-          reasons.push(`патч ${patch[1]}`);
-        }
-        issues.push({
-          text: "Живой профиль DSH отличается от шаблона",
-          detail: reasons.length
-            ? `${reasons.join("; ")}. Сверьте таблицы в разделе «DSH → Профиль»: после ручных правок в DSH помогает profile import, применить шаблон — render или sync.`
-            : "Сверьте пакеты, бандлы и патч в разделе «DSH → Профиль». Применить шаблон помогают render или sync, после ручных правок — profile import.",
-          tab: "dsh",
-          section: "sec-dsh-profile",
-          severity: "warn",
-        });
-      }
-      const skills = agent.skills || {};
-      if (skills.error) {
-        issues.push({
-          text: "Не удалось прочитать каталог скиллов DSH",
-          detail: skills.error,
-          tab: "dsh",
-          section: "sec-dsh-skills",
-          severity: "warn",
-        });
-      }
-      if (!goodLink(skills.state)) {
-        issues.push({
-          text: `Скиллы DSH не подключены: ${linkInfo(skills.state)[1]}`,
-          detail: "Ссылка из дома DSH на каталог скиллов отсутствует или не в порядке. Ссылку пересобирает agent-core sync.",
-          tab: "dsh",
-          section: "sec-dsh-skills",
-          severity: "warn",
-        });
-      }
-      const agentsFile = agent.agents_file || {};
-      if (!goodLink(agentsFile.state)) {
-        issues.push({
-          text: `AGENTS.md не подключён в доме DSH: ${linkInfo(agentsFile.state)[1]}`,
-          detail: "Ссылка AGENTS.md в доме DSH отсутствует или не в порядке. Это часть инструкций DSH; ссылку пересобирает agent-core sync.",
-          tab: "dsh",
-          section: "sec-dsh-agents",
-          severity: "warn",
-        });
-      }
-      const home = agent.home || {};
-      if (!home.exists) {
-        issues.push({
-          text: "Дом DSH не создан",
-          detail: "Каталог DSH_HOME отсутствует. Его создаёт запуск DSH или agent-core sync.",
-          tab: "dsh",
-          section: "sec-dsh-home",
-          severity: "warn",
-        });
-      }
-    }
-
-    const core = ov.core || {};
-    const summary = core.summary || {};
-    const compDrift = summary.drift || 0;
-    const compMissing = summary.missing || 0;
-    if (compDrift || compMissing) {
-      issues.push({
-        text: `Компоненты agent-core: ${compDrift} ${plural(compDrift, "расходится", "расходятся", "расходятся")}, ${compMissing} ${plural(compMissing, "отсутствует", "отсутствуют", "отсутствуют")}`,
-        detail: "Ожидаемое состояние на диске не совпадает с фактическим. Откройте «Система → Компоненты и файлы», чтобы увидеть, что именно и каким действием исправить.",
-        tab: "system",
-        section: "sec-components",
-        severity: "warn",
-      });
-    }
-    const lock = core.lock || {};
-    if (!lock.present) {
-      issues.push({
-        text: "Lock не создан",
-        detail: "Снимок версий и отпечатков отсутствует. Его фиксирует команда agent-core lock.",
-        tab: "system",
-        section: "sec-lock",
-        severity: "warn",
-      });
-    } else if (lock.error) {
-      issues.push({
-        text: "Ошибка чтения lock",
-        detail: lock.error,
-        tab: "system",
-        section: "sec-lock",
-        severity: "warn",
-      });
-    } else if (lock.drift) {
-      issues.push({
-        text: `Lock расходится с диском: ${lock.drift} ${plural(lock.drift, "позиция", "позиции", "позиций")}`,
-        detail: "После фиксации версий файлы или версии изменились. Откройте «Система → Lock» и сверьте таблицу аудита.",
-        tab: "system",
-        section: "sec-lock",
-        severity: "warn",
-      });
-    }
-    return issues;
-  }
-
-  function allIssues() {
-    const ov = state.overview;
-    if (!ov) return [];
-    const items = [];
-    (ov.warnings || []).forEach((text) => {
-      const tab = classifyWarning(text);
-      items.push({
-        text: String(text),
-        detail: `Сверка состояния. Откройте раздел «${tabLabel(tab)}» и нужную карточку.`,
-        tab,
-        section: sectionForWarning(text),
-        severity: "warn",
-      });
-    });
-    derivedIssues().forEach((item) => items.push(item));
-    failedChecks().forEach((r) => {
-      const tab =
-        r.kind === "lsp" ? "general" : r.kind === "mcp" || r.kind === "agent_tool" ? "dsh" : "general";
-      items.push({
-        text: `Проверка не прошла: ${r.name || r.id || r.kind}`,
-        detail: r.error || r.detail || "Проверка завершилась ошибкой.",
-        tab,
-        section: sectionForCheck(r),
-        severity: "error",
-      });
-    });
-    return items;
-  }
-
-  function renderOverview() {
-    const ov = state.overview;
-    if (!ov) return;
-    const global = ov.global || {};
-    const tools = global.tools || [];
-    const lsp = global.lsp || [];
-    const formatters = global.formatters || [];
-    const missingTools = tools.filter((t) => !t.exists).length;
-    const availableLsp = lsp.filter((t) => t.available).length;
-    const foundFormat = formatters.filter((f) => f.exists).length;
-
-    statList($("overview-general-stats"), [
-      {
-        label: "Инструменты",
-        value: `${tools.length} шт.${missingTools ? ` · нет ${missingTools}` : ""}`,
-        tone: missingTools ? "warn" : tools.length ? "ok" : null,
-      },
-      {
-        label: "LSP-серверы",
-        value: `${availableLsp} из ${lsp.length}`,
-        tone: lsp.length ? (availableLsp === lsp.length ? "ok" : "warn") : null,
-      },
-      {
-        label: "Форматтеры",
-        value: `${foundFormat} из ${formatters.length}`,
-        tone: formatters.length && foundFormat === formatters.length ? "ok" : null,
-      },
-    ]);
-
-    const agent = getDshAgent();
-    const dshStats = [];
-    if (!agent) {
-      dshStats.push(
-        { label: "Профиль", value: "DSH не найден", tone: "warn" },
-        { label: "MCP-серверы", value: "—" },
-        { label: "Скиллы", value: "—" },
-        { label: "AGENTS.md", value: "—" },
-        { label: "Дом DSH", value: "—" },
-      );
-    } else {
-      const profile = agent.profile || {};
-      const skills = agent.skills || {};
-      const agentsFile = agent.agents_file || {};
-      const home = agent.home || {};
-      dshStats.push(
-        {
-          label: "Профиль",
-          value: profile.in_sync ? "синхронизирован" : "есть расхождения",
-          tone: profile.in_sync ? "ok" : "warn",
-        },
-        {
-          label: "MCP-серверы",
-          value: `${(agent.mcp || []).length} ${plural((agent.mcp || []).length, "сервер", "сервера", "серверов")}`,
-        },
-        {
-          label: "Скиллы",
-          value: `${skills.count || 0} шт. · ${goodLink(skills.state) ? "подключены" : "нет ссылки"}`,
-          tone: goodLink(skills.state) ? "ok" : "warn",
-        },
-        {
-          label: "AGENTS.md",
-          value: goodLink(agentsFile.state) ? "подключён" : linkInfo(agentsFile.state)[1],
-          tone: goodLink(agentsFile.state) ? "ok" : "warn",
-        },
-        {
-          label: "Дом DSH",
-          value: home.exists ? "создан" : "не найден",
-          tone: home.exists ? "ok" : "warn",
-        },
-      );
-    }
-    statList($("overview-dsh-stats"), dshStats);
-
-    renderOverviewIssues();
-    renderOverviewSystem();
-  }
-
-  function renderOverviewIssues() {
-    const ov = state.overview;
-    const body = $("overview-issues");
-    const count = $("issues-count");
-    if (!ov || !body) return;
-    const items = allIssues();
-
-    clear(body);
-    clearMeta("issues-count");
-    if (!items.length) {
-      const clean = h("div", "clean-state");
-      const text = h("div");
-      text.append(
-        h("div", null, "Расхождений не найдено"),
-        h(
-          "div",
-          "cell-sub",
-          "Сверка состояния на диске прошла без замечаний. Активные проверки запускаются в своих разделах по кнопке.",
-        ),
-      );
-      clean.append(text);
-      body.append(clean);
-      if (count) count.append(badge("всё чисто", "ok"));
+    if (stored === "dark" || stored === "light") {
+      applyTheme(stored, false);
       return;
     }
+    const prefersDark =
+      window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+    applyTheme(prefersDark ? "dark" : "light", false);
+  }
 
-    if (count) {
-      count.append(
-        badge(
-          `${items.length} ${plural(items.length, "пункт", "пункта", "пунктов")}`,
-          items.some((i) => i.severity === "error") ? "err" : "warn",
-        ),
-      );
-    }
-    const list = h("ul", "issue-list");
-    items.forEach((item) => {
-      const li = h("li", item.severity === "error" ? "issue issue--error" : "issue");
-      li.append(h("span", "issue-mark"));
-      const main = h("div", "issue-main");
-      const title = h("div", "issue-title");
-      title.append(h("span", null, item.text), badge(tabLabel(item.tab), item.tab === "general" ? "agent" : item.tab === "dsh" ? "dsh" : "core"));
-      main.append(title, h("p", "issue-detail", item.detail));
-      const btn = h("button", "btn btn--small", "Открыть");
-      btn.type = "button";
-      btn.dataset.gotoTab = item.tab;
-      btn.dataset.gotoSection = item.section;
-      li.append(main, btn);
-      list.append(li);
+  function showToast(message) {
+    const node = $("toast");
+    if (!node) return;
+    node.textContent = message;
+    node.classList.add("is-visible");
+    window.clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => node.classList.remove("is-visible"), 3200);
+  }
+
+  /* ───────────── Навигация ───────────── */
+
+  function tabFromHash() {
+    const raw = (window.location.hash || "").replace(/^#/, "");
+    return TABS.includes(raw) ? raw : "overview";
+  }
+
+  function activateTab(tab, options = {}) {
+    const name = TABS.includes(tab) ? tab : "overview";
+    state.tab = name;
+    const heading = TAB_HEADINGS[name];
+
+    document.querySelectorAll('[role="tab"]').forEach((button) => {
+      const active = button.dataset.tab === name;
+      button.setAttribute("aria-selected", active ? "true" : "false");
+      button.tabIndex = active ? 0 : -1;
     });
-    body.append(list);
-  }
-
-  function renderOverviewSystem() {
-    const ov = state.overview;
-    const body = $("overview-system");
-    if (!ov || !body) return;
-    const core = ov.core || {};
-    const binary = core.binary || {};
-    const summary = core.summary || {};
-    const lock = core.lock || {};
-    clear(body);
-    body.append(
-      factsGrid(
-        [
-          {
-            label: "Версия agent-core",
-            value: `v${binary.version || "—"}${binary.commit ? ` · ${binary.commit}` : ""}`,
-          },
-          { label: "Бинарник", value: codePath(binary.path) },
-          { label: "Режим", value: core.mode || "—" },
-          { label: "Корень", value: codePath(ov.root) },
-          {
-            label: "Компоненты",
-            value: `ок ${summary.ok || 0} · расходится ${summary.drift || 0} · нет ${summary.missing || 0}`,
-          },
-          {
-            label: "Lock",
-            value: !lock.present
-              ? badge("не создан", "warn")
-              : (lock.drift || 0) > 0
-                ? badge(`дрейф ${lock.drift}`, "err")
-                : badge("актуален", "ok"),
-          },
-        ],
-        3,
-      ),
-    );
-  }
-
-  /* ---------- General: tools ---------- */
-
-  function toolCategory(tool) {
-    const provider = String(tool.provider || "").toLowerCase();
-    const path = String(tool.path || "");
-    const dataDir = String((state.overview && state.overview.core && state.overview.core.paths && state.overview.core.paths.data) || "");
-    if (provider === "nix" || path.startsWith("/nix/store/")) return "system";
-    if (provider === "agent" || provider === "") return "agent-core";
-    if (["npm", "uv", "release", "link", "go"].includes(provider)) return "agent-core";
-    if (dataDir && path.startsWith(dataDir.replace(/\/+$/, "") + "/")) return "agent-core";
-    return "other";
-  }
-
-  function toolCategoryLabel(category) {
-    if (category === "agent-core") return "Agent Core";
-    if (category === "system") return "Система";
-    return "Другое";
-  }
-
-  function toolCategoryTone(category) {
-    if (category === "agent-core") return "agent";
-    if (category === "system") return "system";
-    return "other";
-  }
-
-  function toolSourceLine(tool, category) {
-    const manager = tool.manager ? String(tool.manager) : "";
-    const parts = [];
-    if (category === "agent-core") {
-      parts.push(manager ? `agent-core · ${manager}` : "манифест agent-core");
-    } else if (category === "system") {
-      parts.push(manager ? `система · ${manager}` : "система (Nix)");
-    } else {
-      parts.push(tool.provider ? `найдено · ${tool.provider}` : "найдено в PATH");
-    }
-    if (tool.note) parts.push(String(tool.note));
-    return parts.join(" · ");
-  }
-
-  function updateToolCounts(tools) {
-    const counts = { all: tools.length, "agent-core": 0, system: 0, other: 0, missing: 0 };
-    tools.forEach((t) => {
-      counts[toolCategory(t)] += 1;
-      if (!t.exists) counts.missing += 1;
-    });
-    document.querySelectorAll("[data-tool-count]").forEach((el) => {
-      const key = el.dataset.toolCount;
-      el.textContent = counts[key] != null ? String(counts[key]) : "";
-    });
-    document.querySelectorAll("#tool-filters [data-tool-filter]").forEach((btn) => {
-      const active = btn.dataset.toolFilter === state.toolFilter;
-      btn.setAttribute("aria-pressed", active ? "true" : "false");
-      btn.classList.toggle("is-active", active);
-    });
-    const otherBtn = $("tool-filter-other");
-    if (otherBtn) otherBtn.hidden = counts.other === 0;
-    if (counts.other === 0 && state.toolFilter === "other") state.toolFilter = "all";
-    return counts;
-  }
-
-  function renderTools() {
-    const ov = state.overview;
-    if (!ov) return;
-    const tools = (ov.global && ov.global.tools) || [];
-    const body = $("global-tools");
-    const search = $("tool-search");
-    if (search && search.value !== state.toolQuery) search.value = state.toolQuery;
-    const counts = updateToolCounts(tools);
-
-    const query = state.toolQuery.trim().toLowerCase();
-    const filtered = tools.filter((tool) => {
-      const category = toolCategory(tool);
-      if (state.toolFilter === "missing") {
-        if (tool.exists) return false;
-      } else if (state.toolFilter !== "all" && category !== state.toolFilter) {
-        return false;
-      }
-      if (!query) return true;
-      const haystack = [
-        tool.name,
-        tool.path,
-        tool.version,
-        tool.provider,
-        tool.manager,
-        tool.kind,
-        tool.note,
-      ]
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase();
-      return haystack.includes(query);
+    document.querySelectorAll('[role="tabpanel"]').forEach((panel) => {
+      panel.hidden = panel.id !== `panel-${name}`;
     });
 
-    clear(body);
-    if (!tools.length) {
-      body.append(
-        emptyBlock(
-          "Инструменты не заданы",
-          "В рабочем манифесте agent-core нет ни одной записи. Добавьте инструмент в манифест и выполните sync.",
-        ),
-      );
-    } else if (!filtered.length) {
-      body.append(
-        emptyBlock(
-          "Ничего не найдено",
-          "Под текущий запрос и фильтр не подошёл ни один инструмент.",
-          "Сбросить фильтр",
-          () => {
-            state.toolQuery = "";
-            state.toolFilter = "all";
-            if (search) search.value = "";
-            renderTools();
-          },
-        ),
-      );
-    } else {
-      const rows = filtered.map((tool) => {
-        const category = toolCategory(tool);
-        let mcpBadge = null;
-        if (tool.mcp) {
-          mcpBadge = badge("MCP в DSH", "mcp");
-          mcpBadge.title = "Бинарник установлен как общий инструмент; в DSH подключён по MCP";
-        }
-        const version = tool.version ? `v${String(tool.version).replace(/^v/i, "")}` : "";
-        const toolMeta = [version, tool.kind].filter(Boolean).join(" · ");
-        const name = nameCell(
-          tool.name || "—",
-          toolMeta || "—",
-          mcpBadge,
-        );
-        const source = stack(
-          badge(toolCategoryLabel(category), toolCategoryTone(category)),
-          h("span", "cell-sub", toolSourceLine(tool, category)),
-        );
-        const where = stack(
-          codePath(tool.path),
-          !tool.exists ? h("span", "cell-sub", "файл не найден") : null,
-        );
-        const status = statusNode(tool.exists ? "на месте" : "не найден", tool.exists ? "ok" : "err");
-        return [name, source, where, status];
-      });
-      body.append(table(["Инструмент", "Кто установил", "Где лежит", "Статус"], rows));
-    }
+    const kicker = $("page-kicker");
+    const title = $("page-title");
+    const subtitle = $("page-subtitle");
+    const crumb = $("crumb-current");
+    if (kicker) kicker.textContent = heading.kicker;
+    if (title) title.textContent = heading.title;
+    if (subtitle) subtitle.textContent = heading.subtitle;
+    if (crumb) crumb.textContent = heading.crumb;
+    document.title = `${heading.title} — agent-core`;
 
-    const summary = clearMeta("tools-summary");
-    if (summary) {
-      const missing = counts.missing;
-      const found = tools.length - missing;
-      const text = document.createElement("span");
-      text.textContent = `На месте ${found} из ${tools.length}`;
-      summary.append(text);
-      if (filtered.length !== tools.length) {
-        const shown = document.createElement("span");
-        shown.textContent = ` · показано ${filtered.length}`;
-        summary.append(shown);
-      }
-      if (missing) summary.append(badge(`${missing} ${plural(missing, "не найден", "не найдены", "не найдены")}`, "err"));
+    if (options.scroll !== false) {
+      window.scrollTo(0, 0);
     }
   }
 
-  /* ---------- Active checks ---------- */
+  function goTab(tab) {
+    const name = TABS.includes(tab) ? tab : "overview";
+    if (window.location.hash !== `#${name}`) {
+      window.location.hash = name;
+    }
+    activateTab(name);
+  }
+
+  function scrollToAnchor(anchor) {
+    if (!anchor) return;
+    const node = document.getElementById(anchor);
+    if (!node) return;
+    window.requestAnimationFrame(() => {
+      node.scrollIntoView({ block: "start", behavior: "auto" });
+    });
+  }
+
+  /* ───────────── Проверки ───────────── */
 
   function checkKey(kind, agent, id) {
-    return `${kind}\u0000${agent || ""}\u0000${id || ""}`;
-  }
-
-  function getCheck(kind, agent, id) {
-    return state.checks.get(checkKey(kind, agent || "dsh", id));
+    return `${kind}|${agent || ""}|${id || ""}`;
   }
 
   function targetsFor(kind, agent) {
-    const ov = state.overview;
-    if (!ov) return [];
-    if (kind === "lsp") return (ov.global && ov.global.lsp) || [];
-    const dsh = getDshAgent();
-    if (!dsh) return [];
-    if (kind === "mcp") return dsh.mcp || [];
-    if (kind === "agent_tool") return dsh.tool_checks || [];
+    const overview = state.overview;
+    if (!overview) return [];
+    if (kind === "lsp") {
+      return ((overview.global && overview.global.lsp) || []).map((item) => ({
+        id: item.id,
+        name: item.name
+      }));
+    }
+    if (kind === "service") {
+      return ((overview.global && overview.global.services) || []).map((item) => ({
+        id: item.id,
+        name: item.name
+      }));
+    }
+    const tab = (overview.agents || []).find((item) => item.id === agent);
+    if (!tab) return [];
+    if (kind === "mcp") {
+      return (tab.mcp || []).map((item) => ({ id: item.id, name: item.name }));
+    }
+    if (kind === "agent_tool") {
+      return (tab.tool_checks || []).map((item) => ({ id: item.id, name: item.name }));
+    }
+    if (kind === "tool") {
+      return [{ id: "tesseract", name: "tesseract" }];
+    }
     return [];
   }
 
-  function checkResultNode(result, baseLabel, baseTone) {
-    const box = h("div", "check-result");
-    if (!result) {
-      box.append(statusNode(baseLabel, baseTone));
-      return box;
-    }
+  function checkResultHTML(result) {
+    if (!result) return "";
     if (result.status === "running") {
-      box.append(statusNode("проверка…", "running"));
-      return box;
+      return `<span class="check-result">проверяю…</span>`;
     }
     if (result.status === "ok") {
-      box.append(statusNode("работает", "ok"));
-      const parts = [];
-      if (result.tools > 0) {
-        parts.push(`${result.tools} ${plural(result.tools, "инструмент", "инструмента", "инструментов")}`);
-      }
-      const dur = formatDuration(result.duration_ms);
-      if (dur) parts.push(dur);
-      if (result.detail) parts.push(String(result.detail));
-      if (parts.length) box.append(h("span", "cell-sub", parts.join(" · ")));
-      return box;
+      const detail = result.detail ? ` · ${esc(truncate(result.detail, 80))}` : "";
+      const duration = result.duration_ms ? ` · ${formatDuration(result.duration_ms)}` : "";
+      return `<span class="check-result is-ok">готово${detail}${duration}</span>`;
     }
-    if (result.status === "timeout") {
-      box.append(statusNode("таймаут", "warn"));
-      box.append(h("span", "check-error", result.error || result.detail || "превышено время проверки"));
-      return box;
-    }
-    box.append(statusNode("ошибка", "err"));
-    box.append(h("span", "check-error", result.error || result.detail || "проверка не удалась"));
-    return box;
+    const title = result.error ? ` title="${esc(result.error)}"` : "";
+    const label = result.status === "timeout" ? "таймаут" : "ошибка";
+    const reason = result.error ? `: ${esc(truncate(result.error, 70))}` : "";
+    return `<span class="check-result is-err"${title}>${label}${reason}</span>`;
   }
 
-  function checkCell(kind, agent, id, name, baseLabel, baseTone) {
-    const result = getCheck(kind, agent, id);
-    const wrap = h("div", "cell-actions");
-    wrap.append(checkResultNode(result, baseLabel, baseTone));
+  function checkControls(kind, agent, id, name) {
+    const key = checkKey(kind, agent, id);
+    const result = state.checks.get(key);
     const running = result && result.status === "running";
-    const btn = h("button", "btn btn--small", running ? "Проверка…" : result ? "Повторить" : "Проверить");
-    btn.type = "button";
-    btn.dataset.checkKind = kind;
-    btn.dataset.checkAgent = agent;
-    btn.dataset.checkId = id;
-    btn.dataset.checkLabel = name || id;
-    if (running) {
-      btn.disabled = true;
-      btn.setAttribute("aria-busy", "true");
+    const attrs = [
+      'class="button button-quiet button-small"',
+      'type="button"',
+      `data-check-kind="${esc(kind)}"`,
+      `data-check-agent="${esc(agent || "")}"`,
+      `data-check-id="${esc(id || "")}"`,
+      `data-check-name="${esc(name || id || "")}"`
+    ];
+    if (running) attrs.push("disabled");
+    return `<span class="check-cell">${checkResultHTML(result)}<button ${attrs.join(
+      " "
+    )}>${running ? "Проверяю…" : "Проверить"}</button></span>`;
+  }
+
+  function updateAllCheckButtons() {
+    document.querySelectorAll('[data-check-all="1"]').forEach((button) => {
+      const kind = button.dataset.checkKind || "";
+      const agent = button.dataset.checkAgent || "";
+      const running = [...state.checks.values()].some(
+        (result) => result.kind === kind && (result.agent || "") === agent && result.status === "running"
+      );
+      const label = button.dataset.defaultLabel || button.textContent.trim();
+      if (!button.dataset.defaultLabel) button.dataset.defaultLabel = label;
+      button.disabled = running;
+      button.textContent = running ? "Проверяю…" : label;
+    });
+  }
+
+  async function runCheck(kind, agent, id, all) {
+    if (!state.overview) return;
+    const targets = all
+      ? targetsFor(kind, agent)
+      : [{ id, name: "" }].filter((item) => item.id || kind === "agent_tool" || kind === "tool");
+    if (all && targets.length === 0) {
+      showToast("В этом разделе нечего проверять");
+      return;
     }
-    wrap.append(btn);
-    return wrap;
-  }
+    if (!all && targets.length === 0) return;
 
-  function syncAllButton(button, kind, agent, targets) {
-    if (!button) return;
-    const running = targets.some((t) => {
-      const r = getCheck(kind, agent, t.id);
-      return r && r.status === "running";
-    });
-    button.disabled = !targets.length || running;
-    button.textContent = running ? "Проверка…" : "Проверить все";
-    if (running) button.setAttribute("aria-busy", "true");
-    else button.removeAttribute("aria-busy");
-  }
-
-  function handleCheckClick(button) {
-    const kind = button.dataset.checkKind;
-    const agent = button.dataset.checkAgent || "dsh";
-    const id = button.dataset.checkId || "";
-    const label = button.dataset.checkLabel || "";
-    runCheck(kind, agent, id, label);
-  }
-
-  async function runCheck(kind, agent, id, label) {
-    const targets = targetsFor(kind, agent);
-    const ids = id ? [id] : targets.map((t) => t.id);
-    const names = new Map();
-    targets.forEach((t) => names.set(t.id, t.name || t.id));
-    if (id && !names.has(id)) names.set(id, label || id);
-    const pending = ids.filter((x) => {
-      const current = getCheck(kind, agent, x);
-      return !current || current.status !== "running";
-    });
-    if (!pending.length) return;
-
-    pending.forEach((x) => {
-      state.checks.set(checkKey(kind, agent, x), {
+    const targetKeys = targets.map((target) => checkKey(kind, agent, target.id));
+    targets.forEach((target) => {
+      const key = checkKey(kind, agent, target.id);
+      state.checks.set(key, {
         kind,
-        id: x,
-        name: names.get(x) || x,
-        status: "running",
+        agent: agent || "",
+        id: target.id || "",
+        name: target.name || target.id || "",
+        status: "running"
       });
     });
-    renderForKind(kind);
-    updateOverviewAfterCheck();
-    announce(`Запущена проверка: ${label || tabLabel(kind === "lsp" ? "general" : "dsh")}.`);
+    renderAll();
 
-    const idsToAnnounce = pending.slice();
-    let announceText = "";
-
-    let body = { kind, agent };
-    if (id) body.id = id;
+    const body = { kind };
+    if (agent) body.agent = agent;
+    if (all) {
+      body.all = true;
+    } else {
+      body.id = id;
+    }
 
     try {
-      const data = await fetchJSON("/api/check", {
+      const response = await fetch("/api/check", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+        body: JSON.stringify(body)
       });
-      const results = Array.isArray(data && data.results) ? data.results : [];
+      const data = await readJSON(response);
       const seen = new Set();
-      results.forEach((res) => {
-        const rid = res.id || id;
-        if (!rid) return;
-        const rkind = res.kind || kind;
-        state.checks.set(checkKey(rkind, agent, rid), res);
-        seen.add(`${rkind}\u0000${rid}`);
-      });
-      idsToAnnounce.forEach((x) => {
-        if (!seen.has(`${kind}\u0000${x}`)) {
-          state.checks.set(checkKey(kind, agent, x), {
-            kind,
-            id: x,
-            name: names.get(x) || x,
-            status: "failed",
-            duration_ms: 0,
-            error: "Проверка не вернула результат.",
-          });
-        }
-      });
-      const bad = results.filter((r) => r.status === "failed" || r.status === "timeout").length;
-      const good = results.filter((r) => r.status === "ok").length;
-      const fallbackBad = idsToAnnounce.filter((x) => !seen.has(`${kind}\u0000${x}`)).length;
-      announceText = `Проверка завершена: успешно ${good}, с ошибкой ${bad + fallbackBad}.`;
-    } catch (err) {
-      const message = err && err.message ? err.message : "неизвестная ошибка";
-      idsToAnnounce.forEach((x) => {
-        state.checks.set(checkKey(kind, agent, x), {
+      for (const result of data.results || []) {
+        const resultKind = result.kind || kind;
+        const resultAgent = result.kind === "mcp" || result.kind === "agent_tool" ? agent : (result.kind === "lsp" ? agent : "");
+        const resultId = result.id || id || "";
+        const key = checkKey(resultKind, resultAgent, resultId);
+        const target = targets.find((item) => item.id === resultId);
+        state.checks.set(key, {
+          ...result,
+          kind: resultKind,
+          agent: resultAgent,
+          id: resultId,
+          name: result.name || (target && target.name) || resultId
+        });
+        seen.add(key);
+      }
+
+      if (all) {
+        targets.forEach((target) => {
+          const key = checkKey(kind, agent, target.id);
+          if (!seen.has(key)) {
+            state.checks.set(key, {
+              kind,
+              agent: agent || "",
+              id: target.id,
+              name: target.name || target.id,
+              status: "failed",
+              error: "проверка не вернула результат"
+            });
+          }
+        });
+      } else if (!seen.has(targetKeys[0])) {
+        throw new Error("проверка не вернула результат");
+      }
+
+      const okCount = data.ok ?? 0;
+      const failedCount = data.failed ?? 0;
+      if (all) {
+        showToast(`Проверено: ${okCount} ${plural(okCount, "успешно", "успешно", "успешно")}${failedCount ? `, ${failedCount} ${plural(failedCount, "ошибка", "ошибки", "ошибок")}` : ""}`);
+      } else {
+        const result = state.checks.get(targetKeys[0]);
+        if (result && result.status === "ok") showToast("Проверка пройдена");
+        else showToast("Проверка не прошла");
+      }
+    } catch (error) {
+      const message = error && error.message ? error.message : String(error);
+      targets.forEach((target) => {
+        const key = checkKey(kind, agent, target.id);
+        state.checks.set(key, {
           kind,
-          id: x,
-          name: names.get(x) || x,
+          agent: agent || "",
+          id: target.id || "",
+          name: target.name || target.id || "",
           status: "failed",
-          duration_ms: 0,
-          error: message,
+          error: message
         });
       });
-      announceText = `Проверка не выполнена: ${message}`;
-    }
-
-    renderAll();
-    if (announceText) announce(announceText);
-    const fresh = Array.from(document.querySelectorAll("[data-check-kind][data-check-id]")).find(
-      (el) =>
-        el.isConnected &&
-        !el.disabled &&
-        el.dataset.checkKind === kind &&
-        (el.dataset.checkAgent || "dsh") === agent &&
-        (el.dataset.checkId || "") === id,
-    );
-    if (fresh) fresh.focus();
-  }
-
-  function updateOverviewAfterCheck() {
-    renderOverviewIssues();
-    updateFlags();
-    updateHealth();
-  }
-
-  function renderForKind(kind) {
-    if (kind === "lsp") renderLsp();
-    else if (kind === "mcp") {
-      const agent = getDshAgent();
-      if (agent) renderMcp(agent);
-    } else if (kind === "agent_tool") {
-      const agent = getDshAgent();
-      if (agent) renderDshToolChecks(agent);
+      showToast("Не удалось выполнить проверку");
+    } finally {
+      renderAll();
     }
   }
 
-  /* ---------- General: LSP and formatters ---------- */
+  /* ───────────── Issues и индикаторы ───────────── */
 
-  function renderLsp() {
-    const ov = state.overview;
-    if (!ov) return;
-    const targets = (ov.global && ov.global.lsp) || [];
-    const body = $("global-lsp");
-    const available = targets.filter((t) => t.available).length;
-    if ($("global-lsp-summary")) {
-      $("global-lsp-summary").textContent = `${available} из ${targets.length} доступны`;
+  function collectIssues(overview) {
+    const issues = [];
+    const add = (tone, section, anchor, text) => {
+      issues.push({ tone, section, anchor: anchor || "", text });
+    };
+
+    for (const warning of overview.warnings || []) {
+      add("warn", "system", "", String(warning));
     }
-    syncAllButton($("lsp-check-all"), "lsp", "dsh", targets);
-    clear(body);
-    if (!targets.length) {
-      body.append(
-        emptyBlock(
-          "LSP-серверы не заданы",
-          "В конфигурации DSH не найдено ни одного языкового сервера. Это общие программы, но их список берётся из конфигурации.",
-        ),
+
+    const core = overview.core || {};
+    const components = core.components || [];
+    for (const component of components) {
+      if (!component.state || component.state === "ok") continue;
+      const question = component.state === "MISSING" ? "err" : "warn";
+      const label = component.state === "MISSING" ? "не найдено" : "расхождение";
+      const suffix = component.type ? ` (${component.type})` : "";
+      add(
+        question,
+        "system",
+        "",
+        `Компонент «${component.component}»${suffix}: ${label}`
       );
-      return;
     }
-    const rows = targets.map((target) => {
-      const name = nameCell(target.name || target.id, target.id && target.id !== target.name ? `id: ${target.id}` : "");
-      const command = stack(
-        codePath(target.command),
-        target.args_count ? h("span", "cell-sub", `аргументов: ${target.args_count}`) : null,
+
+    const global = overview.global || {};
+    const tools = global.tools || [];
+    for (const tool of tools) {
+      if (!tool.exists) {
+        add("err", "general", "sec-tools", `Не найден инструмент «${tool.name}»`);
+      }
+    }
+
+    const lsp = global.lsp || [];
+    for (const server of lsp) {
+      if (!server.available) {
+        add("err", "general", "sec-lsp", `LSP-сервер «${server.name}» не найден в PATH`);
+      }
+    }
+
+    const formatters = global.formatters || [];
+    for (const formatter of formatters) {
+      if (!formatter.exists) {
+        add(
+          "warn",
+          "general",
+          "sec-formatters",
+          `Форматтер «${formatter.name}» не найден`
+        );
+      }
+    }
+
+    const skills = global.skills || {};
+    const skillsLink = linkInfo(skills.state);
+    if (skills.state && !["linked", "inline"].includes(skills.state)) {
+      add(
+        skillsLink.tone === "err" ? "err" : "warn",
+        "general",
+        "sec-skills",
+        `Скиллы: ${skillsLink.text}`
       );
-      const where = stack(
-        target.available ? codePath(target.path) : h("span", null, "не найден в PATH"),
-        target.manager ? h("span", "cell-sub", `менеджер: ${target.manager}`) : null,
+    }
+    if (skills.error) {
+      add("warn", "general", "sec-skills", `Скиллы: ${truncate(skills.error, 160)}`);
+    }
+
+    const agentsFile = global.agents_file || {};
+    if (!agentsFile.exists) {
+      add("err", "general", "sec-agents", "AGENTS.md не найден в конфиге agent-core");
+    } else if (agentsFile.state && !["linked", "inline"].includes(agentsFile.state)) {
+      const info = linkInfo(agentsFile.state);
+      add(
+        info.tone === "err" ? "err" : "warn",
+        "general",
+        "sec-agents",
+        `AGENTS.md: ${info.text}`
       );
-      const check = checkCell(
-        "lsp",
-        "dsh",
-        target.id,
-        target.name || target.id,
-        target.available ? "доступен" : "не найден",
-        target.available ? "ok" : "err",
+    }
+
+    const agent = (overview.agents || [])[0];
+    if (agent) {
+      const profile = agent.profile || {};
+      if (!profile.deployed) {
+        add("err", "dsh", "sec-dsh-profile", "Живой профиль не найден");
+      } else if (!profile.in_sync) {
+        add(
+          "warn",
+          "dsh",
+          "sec-dsh-profile",
+          "Профиль не совпадает с шаблоном"
+        );
+      }
+      const patch = PATCH_STATES[profile.patch_code];
+      if (patch && profile.patch_code === "missing") {
+        add("err", "dsh", "sec-dsh-profile", "Живой патч отсутствует");
+      }
+    }
+
+    const lock = core.lock || {};
+    if (!lock.present) {
+      add("warn", "system", "", "Lock-файл не создан — запустите agent-core lock");
+    } else if (lock.error) {
+      add("err", "system", "", `Lock: ${truncate(lock.error, 160)}`);
+    } else if (lock.drift > 0) {
+      add(
+        "warn",
+        "system",
+        "",
+        `Lock: расхождений ${lock.drift} — проверьте agent-core audit`
       );
-      return [name, command, where, check];
-    });
-    body.append(table(["Сервер", "Команда", "Где лежит", "Проверка"], rows));
+    }
+
+    for (const result of state.checks.values()) {
+      if (result.status === "ok" || result.status === "running") continue;
+      const kind = result.kind || "";
+      let section = "general";
+      let anchor = "";
+      if (kind === "mcp") {
+        section = "dsh";
+        anchor = "sec-dsh-mcp";
+      } else if (kind === "agent_tool") {
+        section = "dsh";
+        anchor = "sec-dsh-checks";
+      } else if (kind === "tool") {
+        section = "system";
+      } else if (kind === "lsp") {
+        anchor = "sec-lsp";
+      } else if (kind === "service") {
+        anchor = "sec-services";
+      }
+      const label = result.name || result.id || "проверка";
+      const reason = result.error || (result.status === "timeout" ? "таймаут" : "не пройдена");
+      add("err", section, anchor, `Проверка «${label}»: ${truncate(reason, 160)}`);
+    }
+
+    return issues;
   }
 
-  function renderFormatters() {
-    const ov = state.overview;
-    if (!ov) return;
-    const formatters = (ov.global && ov.global.formatters) || [];
-    const body = $("formatters-body");
-    const found = formatters.filter((f) => f.exists).length;
-    const summary = clearMeta("formatters-summary");
-    if (summary) {
-      const text = document.createElement("span");
-      text.textContent = `Найдено ${found} из ${formatters.length}`;
-      summary.append(text);
-      if (!formatters.length) summary.append(badge("каталог пуст", "neutral"));
-    }
-    clear(body);
-    if (!formatters.length) {
-      body.append(
-        emptyBlock("Форматтеры не заданы", "Каталог общих форматтеров пуст."),
-      );
-      return;
-    }
-    const rows = formatters.map((f) => {
-      const name = nameCell(f.name || f.id, f.languages || "");
-      const command = codePath(f.command);
-      const where = f.exists
-        ? stack(codePath(f.path), f.manager ? h("span", "cell-sub", `менеджер: ${f.manager}`) : null)
-        : stack(h("span", null, "не найден в PATH"), h("span", "cell-sub", "необязательный инструмент"));
-      const status = statusNode(f.exists ? "найден" : "не найден", f.exists ? "ok" : "neutral");
-      return [name, command, where, status];
-    });
-    body.append(table(["Форматтер", "Команда", "Где лежит", "Статус"], rows));
-  }
+  function renderHealth(overview, issues) {
+    const pill = $("health-pill");
+    const text = $("health-text");
+    if (!pill || !text) return;
 
-  /* ---------- DSH ---------- */
-
-  function renderDsh() {
-    const ov = state.overview;
-    if (!ov) return;
-    const agent = getDshAgent();
-    if (!agent) {
-      fillDshEmpty();
-      return;
+    const errors = issues.filter((issue) => issue.tone === "err").length;
+    const warnings = issues.filter((issue) => issue.tone === "warn").length;
+    if (issues.length === 0) {
+      pill.dataset.tone = "ok";
+      text.textContent = "Всё сходится";
+    } else if (errors > 0) {
+      pill.dataset.tone = "err";
+      const errorLabel = `${errors} ${plural(errors, "ошибка", "ошибки", "ошибок")}`;
+      const warningLabel = warnings ? ` · ${warnings} ${plural(warnings, "замечание", "замечания", "замечаний")}` : "";
+      text.textContent = `${errorLabel}${warningLabel}`;
+    } else {
+      pill.dataset.tone = "warn";
+      text.textContent = `${warnings} ${plural(warnings, "замечание", "замечания", "замечаний")}`;
     }
-    renderProfile(agent);
-    renderMcp(agent);
-    renderSkills(agent);
-    renderAgents(agent);
-    renderDshToolChecks(agent);
-    renderHome(agent);
-  }
 
-  function fillDshEmpty() {
-    const text = "В конфигурации agent-core не найден агент dsh.";
-    ["dsh-profile", "dsh-plugins", "dsh-bundles", "dsh-mcp", "dsh-skills", "dsh-agents", "dsh-tool-checks", "dsh-home"].forEach(
-      (id) => {
-        const el = $(id);
-        if (el) {
-          clear(el);
-          el.append(emptyBlock("DSH не настроен", text));
+    const toneFor = (tab) => {
+      if (tab === "overview") return "";
+      const scoped = issues.filter((issue) => issue.section === tab);
+      if (scoped.length === 0) return "ok";
+      return scoped.some((issue) => issue.tone === "err") ? "err" : "warn";
+    };
+    const tabLabels = { general: "Общее", dsh: "DSH", system: "Система" };
+    for (const tab of TABS) {
+      const flag = $(`flag-${tab}`);
+      const button = $(`tab-${tab}`);
+      const tone = toneFor(tab);
+      if (flag) {
+        if (tone && tone !== "ok") flag.dataset.tone = tone;
+        else flag.removeAttribute("data-tone");
+      }
+      if (button && tab !== "overview") {
+        if (tone && tone !== "ok") {
+          const statusLabel = tone === "err" ? "есть ошибки" : "есть замечания";
+          button.setAttribute("aria-label", `${tabLabels[tab]}, ${statusLabel}`);
+          button.title = statusLabel;
+        } else {
+          button.removeAttribute("aria-label");
+          button.removeAttribute("title");
         }
-      },
-    );
-    [
-      "dsh-profile-summary",
-      "dsh-mcp-summary",
-      "dsh-skills-summary",
-      "dsh-agents-summary",
-      "dsh-home-summary",
-      "skill-visible-count",
-    ].forEach((id) => {
-      const el = $(id);
-      if (el) el.textContent = "";
-    });
-    const mcpBtn = $("mcp-check-all");
-    if (mcpBtn) mcpBtn.disabled = true;
+      }
+    }
   }
+
+  function sectionLabel(section) {
+    if (section === "general") return "Общее";
+    if (section === "dsh") return "DSH";
+    if (section === "system") return "Система";
+    return section || "";
+  }
+
+  function sectionButtonLabel(section) {
+    if (section === "general") return "Открыть «Общее»";
+    if (section === "dsh") return "Открыть DSH";
+    if (section === "system") return "Открыть «Систему»";
+    return "Открыть";
+  }
+
+  function renderIssues(overview, issues) {
+    const container = $("overview-issues");
+    if (!container) return;
+    if (issues.length === 0) {
+      container.innerHTML = `
+        <div class="notice notice-ok">
+          <div class="notice-icon" aria-hidden="true">✓</div>
+          <div class="notice-body">
+            <h3>Всё сходится</h3>
+            <p>Активных расхождений нет: общие инструменты, DSH и платформа выглядят согласованно.</p>
+          </div>
+        </div>`;
+      return;
+    }
+
+    const errors = issues.filter((issue) => issue.tone === "err").length;
+    const warnings = issues.length - errors;
+    const tone = errors ? "err" : "warn";
+    const icon = errors ? "!" : "i";
+    const summaryParts = [];
+    if (errors) summaryParts.push(`${errors} ${plural(errors, "ошибка", "ошибки", "ошибок")}`);
+    if (warnings) summaryParts.push(`${warnings} ${plural(warnings, "замечание", "замечания", "замечаний")}`);
+    const visible = issues.slice(0, 6);
+    const hidden = issues.length - visible.length;
+
+    container.innerHTML = `
+      <div class="notice notice-${tone}">
+        <div class="notice-icon" aria-hidden="true">${icon}</div>
+        <div class="notice-body">
+          <h3>Требует внимания: ${esc(summaryParts.join(" · "))}</h3>
+          <p>Что именно не сходится и в какой раздел перейти.</p>
+          <ul class="issue-list">
+            ${visible
+              .map(
+                (issue) => `<li>
+                  <div class="issue-text"><span class="issue-section">${esc(sectionLabel(issue.section))}</span>${esc(issue.text)}</div>
+                  <button class="button button-quiet button-small" type="button" data-tab-jump="${esc(issue.section)}"${issue.anchor ? ` data-anchor="${esc(issue.anchor)}"` : ""}>${esc(sectionButtonLabel(issue.section))}</button>
+                </li>`
+              )
+              .join("")}
+          </ul>
+          ${hidden > 0 ? `<p class="issue-more">Ещё ${hidden} ${plural(hidden, "замечание", "замечания", "замечаний")} — откройте нужный раздел.</p>` : ""}
+        </div>
+      </div>`;
+  }
+
+  /* ───────────── Обзор ───────────── */
+
+  function statRow(label, value, tone) {
+    return `<div class="stat-row"><dt class="stat-label">${esc(label)}</dt><dd class="stat-value${tone ? ` ${tone}` : ""}">${esc(value)}</dd></div>`;
+  }
+
+  function renderOverview(overview) {
+    const general = overview.global || {};
+    const agent = (overview.agents || [])[0] || {};
+    const core = overview.core || {};
+    const tools = general.tools || [];
+    const services = general.services || [];
+    const lsp = general.lsp || [];
+    const formatters = general.formatters || [];
+    const skills = general.skills || {};
+    const agentsFile = general.agents_file || {};
+    const toolOk = tools.filter((item) => item.exists).length;
+    const lspOk = lsp.filter((item) => item.available).length;
+    const formattersOk = formatters.filter((item) => item.exists).length;
+    const skillsInfo = linkInfo(skills.state);
+    const agentsInfo = linkInfo(agentsFile.state);
+
+    const generalStats = $("overview-general-stats");
+    if (generalStats) {
+      generalStats.innerHTML = [
+        statRow("Инструменты", `${toolOk} из ${tools.length} на месте`, toolOk === tools.length ? "ok" : "err"),
+        statRow(
+          "Сервисы",
+          services.length
+            ? `${services.length} ${plural(services.length, "сервис", "сервиса", "сервисов")}`
+            : "не настроены",
+          services.length ? "" : "warn"
+        ),
+        statRow("LSP", `${lspOk} из ${lsp.length} доступны`, lspOk === lsp.length ? "ok" : "err"),
+        statRow(
+          "Форматтеры",
+          `${formattersOk} из ${formatters.length} найдены`,
+          formattersOk === formatters.length ? "ok" : "warn"
+        ),
+        statRow(
+          "Скиллы",
+          skills.count ? `${skills.count} · ${skillsInfo.text}` : "не найдены",
+          skillsInfo.tone
+        ),
+        statRow(
+          "AGENTS.md",
+          agentsFile.exists ? agentsInfo.text : "не найден",
+          agentsFile.exists ? agentsInfo.tone : "err"
+        )
+      ].join("");
+    }
+
+    const profile = agent.profile || {};
+    const deps = profile.dependencies || [];
+    const bundles = profile.bundles || [];
+    const mcp = agent.mcp || [];
+    const checks = agent.tool_checks || [];
+    const home = agent.home || {};
+    const badDeps = deps.filter((dep) => dep.status !== "ok").length;
+    const badBundles = bundles.filter((bundle) => bundle.status !== "ok").length;
+    const badItems = badDeps + badBundles;
+    const badProfileItems =
+      badItems > 0;
+    const profileTone = profile.deployed ? (profile.in_sync && !badProfileItems ? "ok" : "warn") : "err";
+    const dshStats = $("overview-dsh-stats");
+    if (dshStats) {
+      dshStats.innerHTML = [
+        statRow(
+          "Профиль",
+          !profile.deployed ? "не найден" : profile.in_sync ? "синхронизирован" : "не совпадает с шаблоном",
+          profileTone
+        ),
+        statRow(
+          "Плагины",
+          `${deps.length} ${plural(deps.length, "пакет", "пакета", "пакетов")} · ${bundles.length} ${plural(bundles.length, "бандл", "бандла", "бандлов")}${
+            badItems ? ` · ${badItems} ${plural(badItems, "расхождение", "расхождения", "расхождений")}` : ""
+          }`,
+          badProfileItems ? "warn" : "ok"
+        ),
+        statRow("MCP-подключения", `${mcp.length} ${plural(mcp.length, "подключение", "подключения", "подключений")}`),
+        statRow("Проверки", `${checks.length} ${plural(checks.length, "проверка", "проверки", "проверок")}`),
+        statRow("Дом DSH", home.exists ? "на месте" : "не найден", home.exists ? "ok" : "err")
+      ].join("");
+    }
+
+    const generalCount = $("overview-general-count");
+    if (generalCount) {
+      generalCount.textContent = `${tools.length} ${plural(tools.length, "инструмент", "инструмента", "инструментов")} · ${lsp.length} LSP`;
+    }
+    const dshCount = $("overview-dsh-count");
+    if (dshCount) {
+      dshCount.textContent = `${mcp.length} MCP · ${deps.length} ${plural(deps.length, "плагин", "плагина", "плагинов")}`;
+    }
+
+    const systemBox = $("overview-system");
+    if (systemBox) {
+      const binary = core.binary || {};
+      const lock = core.lock || {};
+      const lockText = !lock.present
+        ? "не создан"
+        : lock.drift > 0
+          ? `дрейф ${lock.drift}`
+          : "без дрейфа";
+      const facts = [
+        ["Версия", binary.version || "—"],
+        ["Коммит", binary.commit && binary.commit !== "unknown" ? String(binary.commit).slice(0, 8) : "неизвестен"],
+        ["Go", binary.go || "—"],
+        ["Режим", core.mode || "—"],
+        ["Компоненты", core.components ? `${(core.summary && core.summary.ok) || 0} из ${core.components.length}` : "—"],
+        ["Lock", lockText]
+      ];
+      systemBox.innerHTML = facts
+        .map(
+          ([label, value]) =>
+            `<div class="fact"><span class="fact-label">${esc(label)}</span><span class="fact-value">${esc(value)}</span></div>`
+        )
+        .join("");
+    }
+  }
+
+  /* ───────────── Общее ───────────── */
+
+  function toolMatches(tool, filter, query) {
+    const origin = toolOrigin(tool);
+    const filterOk =
+      filter === "all" ||
+      (filter === "agent" && origin === "agent") ||
+      (filter === "system" && origin === "system") ||
+      (filter === "missing" && !tool.exists);
+    if (!filterOk) return false;
+    if (!query) return true;
+    const haystack = [
+      tool.name,
+      tool.path,
+      tool.manager,
+      tool.kind,
+      tool.version,
+      tool.note
+    ]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+    return haystack.includes(query);
+  }
+
+  function renderTools(overview) {
+    const all = (overview.global && overview.global.tools) || [];
+    const filter = state.tools.filter;
+    const query = state.tools.query.trim().toLowerCase();
+    const tools = all.filter((tool) => toolMatches(tool, filter, query));
+    const summary = $("tools-summary");
+    const existsCount = all.filter((tool) => tool.exists).length;
+    if (summary) {
+      summary.textContent =
+        filter !== "all" || query
+          ? `показано ${tools.length} из ${all.length}`
+          : `${existsCount} из ${all.length} на месте`;
+    }
+
+    const body = $("global-tools");
+    if (!body) return;
+    if (all.length === 0) {
+      body.innerHTML = emptyBlock("В манифесте пока нет инструментов.");
+      return;
+    }
+    if (tools.length === 0) {
+      body.innerHTML = emptyBlock("Ничего не найдено. Измените фильтр или запрос.");
+      return;
+    }
+
+    body.innerHTML = `<table class="data-table">
+      <thead><tr>
+        <th scope="col">Инструмент</th>
+        <th scope="col">Установка</th>
+        <th scope="col">Где находится</th>
+        <th scope="col">Статус</th>
+      </tr></thead>
+      <tbody>
+        ${tools
+          .map((tool) => {
+            const origin = originFrom(tool.manager, tool.exists) || { name: "—", cls: "micro-tag", detail: "" };
+            const meta = [
+              tool.version ? `v${esc(tool.version)}` : "",
+              tool.kind ? esc(tool.kind) : "",
+              tool.note ? esc(tool.note) : ""
+            ]
+              .filter(Boolean)
+              .join(" · ");
+            return `<tr>
+              <td data-label="Инструмент">
+                <div class="cell-title-row">
+                  <span class="cell-title">${esc(tool.name)}</span>
+                  ${tool.mcp ? '<span class="micro-tag" title="Программа общая; DSH подключает её как MCP">MCP</span>' : ""}
+                </div>
+                ${meta ? `<div class="cell-sub">${meta}</div>` : ""}
+              </td>
+              <td data-label="Установка" class="cell-origin">
+                ${origin.detail ? `<span class="origin ${origin.cls}">${esc(origin.name)}</span><div class="origin-detail">${esc(origin.detail)}</div>` : `<span class="micro-tag">${esc(origin.name)}</span>`}
+              </td>
+              <td data-label="Где находится" class="cell-path">
+                ${tool.path ? `<code class="path">${pathHtml(tool.path)}</code>` : '<span class="cell-sub">—</span>'}
+              </td>
+              <td data-label="Статус" class="cell-status">
+                ${tool.exists ? statusBadge("на месте", "ok") : statusBadge("не найден", "err")}
+              </td>
+            </tr>`;
+          })
+          .join("")}
+      </tbody>
+    </table>`;
+  }
+
+  function renderServices(overview) {
+    const services = (overview.global && overview.global.services) || [];
+    const summary = $("services-summary");
+    if (summary) {
+      summary.textContent = services.length
+        ? `${services.length} ${plural(services.length, "сервис", "сервиса", "сервисов")}`
+        : "не настроены";
+    }
+    const body = $("global-services");
+    if (!body) return;
+    if (services.length === 0) {
+      body.innerHTML = emptyBlock(
+        "Общие сервисы не настроены. Добавьте web-stack в профиль или укажите адреса в его конфиге."
+      );
+      return;
+    }
+    body.innerHTML = services
+      .map(
+        (service) => `<article class="service-card" role="listitem">
+          <div class="service-head">
+            <h3 class="service-name">${esc(service.name || service.id)}</h3>
+            <span class="micro-tag" title="Адрес берётся из конфигурации DSH">DSH · ${esc(service.source || "web-stack")}</span>
+          </div>
+          ${service.description ? `<p class="service-desc">${esc(service.description)}</p>` : ""}
+          <div class="service-url">
+            <span class="service-url-label">Адрес</span>
+            <code class="path">${pathHtml(service.url || "—")}</code>
+          </div>
+          <div class="service-foot">
+            <span class="service-source">Общий HTTP-сервис</span>
+            ${checkControls("service", "", service.id, service.name || service.id)}
+          </div>
+        </article>`
+      )
+      .join("");
+  }
+
+  function renderLsp(overview) {
+    const all = (overview.global && overview.global.lsp) || [];
+    const query = state.lsp.query.trim().toLowerCase();
+    const servers = all.filter((server) => {
+      if (!query) return true;
+      return [server.name, server.command, server.path, server.id]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase()
+        .includes(query);
+    });
+    const available = all.filter((server) => server.available).length;
+    const summary = $("lsp-summary");
+    if (summary) summary.textContent = `${available} из ${all.length} доступны`;
+    const note = $("lsp-note");
+    if (note) {
+      note.textContent = all.length
+        ? "Проверка запускает сервер и ждёт ответа."
+        : "LSP-серверы не заданы.";
+    }
+
+    const body = $("global-lsp");
+    if (!body) return;
+    if (all.length === 0) {
+      body.innerHTML = emptyBlock("LSP-серверы не заданы в конфигурации.");
+      return;
+    }
+    if (servers.length === 0) {
+      body.innerHTML = emptyBlock("Ничего не найдено по запросу.");
+      return;
+    }
+
+    body.innerHTML = `<table class="data-table">
+      <thead><tr>
+        <th scope="col">Сервер</th>
+        <th scope="col">Команда</th>
+        <th scope="col">Установка</th>
+        <th scope="col">Где находится</th>
+        <th scope="col">Проверка</th>
+      </tr></thead>
+      <tbody>
+        ${servers
+          .map((server) => {
+            const origin = originFrom(server.manager, server.available);
+            return `<tr>
+              <td data-label="Сервер" class="cell-title">${esc(server.name)}</td>
+              <td data-label="Команда" class="cell-path"><code class="path">${pathHtml(server.command || "—")}</code></td>
+              <td data-label="Установка" class="cell-origin">${
+                origin
+                  ? `<span class="origin ${origin.cls}">${esc(origin.name)}</span><div class="origin-detail">${esc(origin.detail)}</div>`
+                  : `<span class="micro-tag">не найдено</span>`
+              }</td>
+              <td data-label="Где находится" class="cell-path">${
+                server.available && server.path
+                  ? `<code class="path">${pathHtml(server.path)}</code>`
+                  : statusBadge("нет в PATH", "err")
+              }</td>
+              <td data-label="Проверка" class="cell-actions">${checkControls("lsp", "dsh", server.id, server.name)}</td>
+            </tr>`;
+          })
+          .join("")}
+      </tbody>
+    </table>`;
+  }
+
+  function renderFormatters(overview) {
+    const all = (overview.global && overview.global.formatters) || [];
+    const query = state.formatters.query.trim().toLowerCase();
+    const formatters = all.filter((formatter) => {
+      if (!query) return true;
+      return [formatter.name, formatter.command, formatter.path, formatter.languages]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase()
+        .includes(query);
+    });
+    const exists = all.filter((formatter) => formatter.exists).length;
+    const summary = $("formatters-summary");
+    if (summary) summary.textContent = `${exists} из ${all.length} найдены`;
+    const note = $("formatters-note");
+    if (note) note.textContent = "Проверяется только наличие команды, без запуска.";
+
+    const body = $("formatters-body");
+    if (!body) return;
+    if (all.length === 0) {
+      body.innerHTML = emptyBlock("Форматтеры не заданы.");
+      return;
+    }
+    if (formatters.length === 0) {
+      body.innerHTML = emptyBlock("Ничего не найдено по запросу.");
+      return;
+    }
+
+    body.innerHTML = `<table class="data-table">
+      <thead><tr>
+        <th scope="col">Форматтер</th>
+        <th scope="col">Языки</th>
+        <th scope="col">Установка</th>
+        <th scope="col">Где находится</th>
+        <th scope="col">Статус</th>
+      </tr></thead>
+      <tbody>
+        ${formatters
+          .map((formatter) => {
+            const origin = originFrom(formatter.manager, formatter.exists);
+            const languages = formatter.languages ? String(formatter.languages) : "";
+            return `<tr>
+              <td data-label="Форматтер" class="cell-title">${esc(formatter.name)}</td>
+              <td data-label="Языки">${languages ? esc(languages) : "—"}</td>
+              <td data-label="Установка" class="cell-origin">${
+                origin
+                  ? `<span class="origin ${origin.cls}">${esc(origin.name)}</span><div class="origin-detail">${esc(origin.detail)}</div>`
+                  : `<span class="micro-tag">не найдено</span>`
+              }</td>
+              <td data-label="Где находится" class="cell-path">${
+                formatter.exists && formatter.path
+                  ? `<code class="path">${pathHtml(formatter.path)}</code>`
+                  : `<span class="cell-sub">—</span>`
+              }</td>
+              <td data-label="Статус" class="cell-status">${
+                formatter.exists ? statusBadge("на месте", "ok") : statusBadge("не найден", "warn")
+              }</td>
+            </tr>`;
+          })
+          .join("")}
+      </tbody>
+    </table>`;
+  }
+
+  function renderSkills(overview) {
+    const skills = (overview.global && overview.global.skills) || {};
+    const items = skills.items || [];
+    const info = linkInfo(skills.state);
+    const query = state.skills.query.trim().toLowerCase();
+    const summary = $("skills-summary");
+    if (summary) summary.textContent = `${skills.count || items.length} · ${info.text}`;
+    const note = $("skills-note");
+    if (note) {
+      const parts = [];
+      if (skills.path) parts.push(`Каталог: <code class="path">${pathHtml(skills.path)}</code>`);
+      if (skills.live_path) {
+        parts.push(`DSH: ${statusBadge(info.text, info.tone)}`);
+      }
+      if (skills.error) parts.push(`ошибка: ${esc(truncate(skills.error, 120))}`);
+      note.innerHTML = parts.join(" · ");
+    }
+
+    const body = $("global-skills");
+    if (!body) return;
+    if (items.length === 0) {
+      body.innerHTML = emptyBlock("Скиллы не найдены в каталоге конфига.");
+      return;
+    }
+
+    const groups = new Map();
+    const filtered = items.filter((item) => {
+      if (!query) return true;
+      return `${item.name} ${item.group || ""}`.toLowerCase().includes(query);
+    });
+    for (const item of filtered) {
+      const group = item.group || "";
+      if (!groups.has(group)) groups.set(group, []);
+      groups.get(group).push(item);
+    }
+    const entries = [...groups.entries()].sort((a, b) => {
+      if (a[0] === "") return 1;
+      if (b[0] === "") return -1;
+      return a[0].localeCompare(b[0], "ru");
+    });
+
+    if (entries.length === 0) {
+      body.innerHTML = emptyBlock("Ничего не найдено по запросу.");
+      return;
+    }
+    body.innerHTML = entries
+      .map(
+        ([group, list]) => `<section class="skill-group">
+          <h3 class="skill-group-title">
+            <span>${esc(group || "Без группы")}</span>
+            <span class="skill-group-count">${list.length} ${plural(list.length, "скилл", "скилла", "скиллов")}</span>
+          </h3>
+          <div class="skill-chips">
+            ${list
+              .map(
+                (item) =>
+                  `<span class="skill-chip" title="${esc(item.path || "")}">${esc(
+                    item.group && item.name.startsWith(`${item.group}/`)
+                      ? item.name.slice(item.group.length + 1)
+                      : item.name
+                  )}</span>`
+              )
+              .join("")}
+          </div>
+        </section>`
+      )
+      .join("");
+  }
+
+  function renderAgentsFile(overview) {
+    const agentsFile = (overview.global && overview.global.agents_file) || {};
+    const info = linkInfo(agentsFile.state);
+    const summary = $("agents-summary");
+    if (summary) {
+      summary.textContent = agentsFile.exists ? info.text : "не найден";
+    }
+    const body = $("global-agents");
+    if (!body) return;
+    if (!agentsFile.exists && !agentsFile.path) {
+      body.innerHTML = emptyBlock("AGENTS.md не настроен.");
+      return;
+    }
+    const rows = [
+      ["Файл", agentsFile.path ? `<code class="path">${pathHtml(agentsFile.path)}</code>` : "—"],
+      ["Размер", agentsFile.exists ? formatBytes(agentsFile.size) : "—"],
+      [
+        "Ссылка в DSH",
+        agentsFile.live_path
+          ? `<code class="path">${pathHtml(agentsFile.live_path)}</code><div class="cell-sub">${statusBadge(info.text, info.tone)}</div>`
+          : "—"
+      ],
+      [
+        "Состояние",
+        agentsFile.exists
+          ? statusBadge(info.text, info.tone)
+          : statusBadge("файл не найден", "err")
+      ]
+    ];
+    body.innerHTML = `<div class="info-grid">${rows
+      .map(
+        ([label, value]) =>
+          `<div class="info-row"><span class="info-label">${esc(label)}</span><span class="info-value">${value}</span></div>`
+      )
+      .join("")}</div>`;
+  }
+
+  /* ───────────── DSH ───────────── */
 
   function renderProfile(agent) {
     const profile = agent.profile || {};
-    const summary = clearMeta("dsh-profile-summary");
-    if (summary) {
-      summary.append(
-        badge(
-          profile.in_sync ? "синхронизирован" : "есть расхождения",
-          profile.in_sync ? "ok" : "warn",
-        ),
-      );
-      const patch = PATCH_INFO[profile.patch_code] || ["neutral", profile.patch_code || "патч"];
-      summary.append(badge(`патч: ${patch[1]}`, patch[0]));
-    }
+    const status = $("dsh-profile-status");
+    const badge = !profile.deployed
+      ? { text: "не найден", tone: "err" }
+      : profile.in_sync
+        ? { text: "синхронизирован", tone: "ok" }
+        : { text: "есть расхождения", tone: "warn" };
+    if (status) status.innerHTML = statusBadge(badge.text, badge.tone);
 
     const body = $("dsh-profile");
-    clear(body);
-    const wrap = h("div", "profile-body");
-    const status = h("div", "profile-status");
-    status.append(
-      statusNode(profile.deployed ? "живой профиль развёрнут" : "живой профиль не развёрнут", profile.deployed ? "ok" : "err"),
-      statusNode(profile.in_sync ? "живой профиль совпадает с шаблоном" : "живой профиль отличается от шаблона", profile.in_sync ? "ok" : "warn"),
-    );
-    wrap.append(status);
-
-    const patch = PATCH_INFO[profile.patch_code] || ["neutral", profile.patch_code || "неизвестно"];
-    wrap.append(
-      factsGrid([
-        { label: "Живой профиль", value: codePath(profile.live_path) },
-        { label: "Шаблон профиля", value: codePath(profile.template_path) },
-        {
-          label: "Патч",
-          value: stack(
-            badge(patch[1], patch[0]),
-            h("span", "cell-sub", `состояние файла: ${profile.patch_state || "—"}`),
-          ),
-        },
-        {
-          label: "Пакеты и бандлы",
-          value: `${(profile.dependencies || []).length} пакетов · ${(profile.bundles || []).length} бандлов`,
-        },
-      ]),
-    );
-    if (!profile.deployed) {
-      wrap.append(
-        hint(
-          "Живой профиль DSH не развёрнут. Его собирает команда profile sync (или sync целиком); вручную файлы в доме DSH не правятся.",
-          "err",
-        ),
-      );
-    } else if (!profile.in_sync) {
-      wrap.append(
-        hint(
-          "Живой профиль и шаблон расходятся. После ручных правок в DSH используйте profile import; чтобы применить шаблон — render или sync. Перед render сохраняется .bak живого патча.",
-          "warn",
-        ),
-      );
+    if (!body) return;
+    const patch = PATCH_STATES[profile.patch_code] || {
+      text: profile.patch_state || "—",
+      tone: "warn"
+    };
+    const rows = [];
+    rows.push(["Шаблон", profile.template_path ? `<code class="path">${pathHtml(profile.template_path)}</code>` : "—"]);
+    if (profile.live_path) {
+      rows.push(["Живой профиль", `<code class="path">${pathHtml(profile.live_path)}</code>`]);
     }
-    body.append(wrap);
+    rows.push([
+      "Патч",
+      profile.patch_state || profile.patch_code
+        ? `${statusBadge(patch.text, patch.tone)}${profile.patch_state && profile.patch_state !== patch.text ? `<span class="cell-sub">${esc(profile.patch_state)}</span>` : ""}`
+        : "—"
+    ]);
+    if (profile.deployed === false) rows.push(["Состояние", statusBadge("не развёрнут", "err")]);
 
-    const plugins = clear($("dsh-plugins"));
+    const hint = !profile.deployed
+      ? "Живой профиль не найден: запустите agent-core profile sync."
+      : profile.in_sync
+        ? "Живой профиль совпадает с шаблоном. Правки вносятся в шаблон и применяются через agent-core sync или render."
+        : "Живой профиль отличается от шаблона. Проверьте изменения и пересоберите его через agent-core render.";
+
+    body.innerHTML = `<div class="profile-grid">
+      <div class="info-grid">${rows
+        .map(
+          ([label, value]) =>
+            `<div class="info-row"><span class="info-label">${esc(label)}</span><span class="info-value">${value}</span></div>`
+        )
+        .join("")}</div>
+      <p class="hint">${esc(hint)}</p>
+    </div>`;
+  }
+
+  function renderPlugins(agent) {
+    const profile = agent.profile || {};
     const deps = profile.dependencies || [];
-    if (!deps.length) {
-      plugins.append(emptyBlock("Пакетов нет", "В профиле DSH не задано ни одной зависимости."));
-    } else {
-      const rows = deps.map((dep) => {
-        const info = PROFILE_STATUS[dep.status] || ["neutral", dep.status || "неизвестно"];
-        const name = nameCell(dep.name, "");
-        const live = dep.live ? codePath(dep.live) : h("span", "cell-sub", "нет в живом профиле");
-        const tpl = dep.template ? codePath(dep.template) : h("span", "cell-sub", "нет в шаблоне");
-        const status = stack(badge(info[1], info[0]));
-        return [name, live, tpl, status];
-      });
-      plugins.append(table(["Пакет", "Живой профиль", "Шаблон", "Статус"], rows));
+    const bundles = profile.bundles || [];
+    const summary = $("dsh-plugins-summary");
+    if (summary) {
+      const bad = deps.filter((dep) => dep.status !== "ok").length + bundles.filter((bundle) => bundle.status !== "ok").length;
+      summary.textContent = bad
+        ? `${deps.length} пакетов · ${bundles.length} бандлов · ${bad} ${plural(bad, "расхождение", "расхождения", "расхождений")}`
+        : `${deps.length} пакетов · ${bundles.length} бандлов`;
     }
 
-    const bundles = clear($("dsh-bundles"));
-    const list = profile.bundles || [];
-    if (!list.length) {
-      bundles.append(emptyBlock("Бандлов нет", "В профиле DSH не подключено ни одного бандла."));
-    } else {
-      const rows = list.map((b) => {
-        const info = PROFILE_STATUS[b.status] || ["neutral", b.status || "неизвестно"];
-        return [nameCell(b.name, ""), badge(info[1], info[0])];
-      });
-      bundles.append(table(["Бандл", "Статус"], rows));
+    const pluginsBody = $("dsh-plugins");
+    if (pluginsBody) {
+      if (deps.length === 0) {
+        pluginsBody.innerHTML = emptyBlock("В профиле нет зависимостей плагинов.");
+      } else {
+        pluginsBody.innerHTML = `<table class="data-table">
+          <thead><tr>
+            <th scope="col">Пакет</th>
+            <th scope="col">В живом</th>
+            <th scope="col">В шаблоне</th>
+            <th scope="col">Статус</th>
+          </tr></thead>
+          <tbody>
+            ${deps
+              .map((dep) => {
+                const info = DEP_STATUS[dep.status] || { text: dep.status || "—", tone: "warn" };
+                return `<tr>
+                  <td data-label="Пакет" class="cell-title">${esc(dep.name)}</td>
+                  <td data-label="В живом" class="cell-path"><code class="path">${pathHtml(dep.live || "—")}</code></td>
+                  <td data-label="В шаблоне" class="cell-path"><code class="path">${pathHtml(dep.template || "—")}</code></td>
+                  <td data-label="Статус" class="cell-status">${statusBadge(info.text, info.tone)}</td>
+                </tr>`;
+              })
+              .join("")}
+          </tbody>
+        </table>`;
+      }
+    }
+
+    const bundlesBody = $("dsh-bundles");
+    if (bundlesBody) {
+      if (bundles.length === 0) {
+        bundlesBody.innerHTML = `<div class="empty">В профиле нет бандлов.</div>`;
+      } else {
+        bundlesBody.innerHTML = bundles
+          .map((bundle) => {
+            const info = DEP_STATUS[bundle.status] || { text: bundle.status || "—", tone: "warn" };
+            return `<span class="bundle" role="listitem" title="${esc(info.text)}">${esc(bundle.name)} ${statusBadge(info.text, info.tone)}</span>`;
+          })
+          .join("");
+      }
     }
   }
 
   function renderMcp(agent) {
-    const targets = agent.mcp || [];
+    const mcp = agent.mcp || [];
+    const summary = $("dsh-mcp-summary");
+    if (summary) summary.textContent = `${mcp.length} ${plural(mcp.length, "подключение", "подключения", "подключений")}`;
     const body = $("dsh-mcp");
-    if ($("dsh-mcp-summary")) {
-      $("dsh-mcp-summary").textContent = `${targets.length} ${plural(targets.length, "сервер", "сервера", "серверов")} из живого профиля`;
-    }
-    syncAllButton($("mcp-check-all"), "mcp", agent.id || "dsh", targets);
-    clear(body);
-    if (!targets.length) {
-      body.append(
-        emptyBlock(
-          "MCP-серверов нет",
-          "В живом профиле DSH не подключено ни одного MCP-сервера. MCP — это привязка к DSH; сами бинарники остаются в разделе «Общее».",
-        ),
-      );
+    if (!body) return;
+    if (mcp.length === 0) {
+      body.innerHTML = emptyBlock("MCP-подключений в профиле нет.");
       return;
     }
-    const agentId = agent.id || "dsh";
-    const rows = targets.map((target) => {
-      const name = nameCell(target.name || target.id, target.id && target.id !== target.name ? `id: ${target.id}` : "");
-      const command = stack(
-        target.command ? codePath(target.command) : h("span", "cell-sub", "команда не задана"),
-        target.args_count ? h("span", "cell-sub", `аргументов: ${target.args_count}`) : null,
-      );
-      const source = stack(badge("живой профиль DSH", "dsh"));
-      const check = checkCell("mcp", agentId, target.id, target.name || target.id, "не проверялся", "neutral");
-      return [name, command, source, check];
-    });
-    body.append(table(["Сервер", "Команда", "Источник", "Проверка"], rows));
+    body.innerHTML = `<table class="data-table">
+      <thead><tr>
+        <th scope="col">Сервер</th>
+        <th scope="col">Команда</th>
+        <th scope="col">Аргументы</th>
+        <th scope="col">Проверка</th>
+      </tr></thead>
+      <tbody>
+        ${mcp
+          .map(
+            (server) => `<tr>
+              <td data-label="Сервер" class="cell-title">${esc(server.name)}</td>
+              <td data-label="Команда" class="cell-path"><code class="path">${pathHtml(server.command || "—")}</code></td>
+              <td data-label="Аргументы">${server.args_count ? `${server.args_count} шт.` : "—"}</td>
+              <td data-label="Проверка" class="cell-actions">${checkControls("mcp", agent.id, server.id, server.name)}</td>
+            </tr>`
+          )
+          .join("")}
+      </tbody>
+    </table>`;
   }
 
-  function renderSkills(agent) {
-    const skills = agent.skills || {};
-    const body = $("dsh-skills");
-    const summary = clearMeta("dsh-skills-summary");
-    if (summary) {
-      summary.append(badge(linkInfo(skills.state)[1], linkInfo(skills.state)[0]));
-      const count = document.createElement("span");
-      count.textContent = `${skills.count || 0} ${plural(skills.count || 0, "скилл", "скилла", "скиллов")}`;
-      summary.append(count);
-    }
-    const search = $("skill-search");
-    if (search && search.value !== state.skillQuery) search.value = state.skillQuery;
-
-    clear(body);
-    const infoBox = h("div", "skill-groups");
-    const info = h("div", "hint");
-    info.append(
-      document.createTextNode("Каталог: "),
-      codePath(skills.path),
-      document.createElement("br"),
-      document.createTextNode("Ссылка в доме DSH: "),
-      codePath(skills.live_path),
-    );
-    infoBox.append(info);
-    if (skills.error) {
-      infoBox.append(hint(`Не удалось прочитать каталог скиллов: ${skills.error}`, "err"));
-    }
-    if (!goodLink(skills.state)) {
-      infoBox.append(
-        hint(
-          `Ссылка из дома DSH на каталог скиллов не в порядке: ${linkInfo(skills.state)[1]}. Скиллы подключаются в DSH через симлинк skills; его пересобирает sync.`,
-          "warn",
-        ),
-      );
-    }
-
-    const items = skills.items || [];
-    const query = state.skillQuery.trim().toLowerCase();
-    const filtered = items.filter((item) => {
-      if (!query) return true;
-      return `${item.name || ""} ${item.group || ""}`.toLowerCase().includes(query);
-    });
-    const visibleCount = $("skill-visible-count");
-    if (visibleCount) {
-      visibleCount.textContent = query
-        ? `Показано ${filtered.length} из ${items.length} по запросу`
-        : `Всего ${items.length} ${plural(items.length, "скилл", "скилла", "скиллов")}`;
-    }
-
-    if (!items.length) {
-      infoBox.append(
-        emptyBlock(
-          "Скиллов нет",
-          skills.error
-            ? "Каталог скиллов недоступен. Проверьте путь и права доступа."
-            : "В каталоге скиллов нет ни одной папки с SKILL.md.",
-        ),
-      );
-    } else if (!filtered.length) {
-      infoBox.append(
-        emptyBlock("Ничего не найдено", "Среди скиллов нет подходящих по имени или группе."),
-      );
-    } else {
-      const groups = new Map();
-      filtered.forEach((item) => {
-        const group = item.group || "Без группы";
-        if (!groups.has(group)) groups.set(group, []);
-        groups.get(group).push(item);
-      });
-      Array.from(groups.keys())
-        .sort((a, b) => a.localeCompare(b, "ru"))
-        .forEach((group) => {
-          const list = groups.get(group);
-          const section = h("section", "skill-group");
-          const title = h("h3", "skill-group-title");
-          title.append(
-            h("span", null, group),
-            h(
-              "span",
-              "skill-group-count",
-              `${list.length} ${plural(list.length, "скилл", "скилла", "скиллов")}`,
-            ),
-          );
-          section.append(title);
-          const ul = h("ul", "chip-grid");
-          list
-            .slice()
-            .sort((a, b) => String(a.name || "").localeCompare(String(b.name || ""), "ru"))
-            .forEach((item) => {
-              const li = h("li", "skill-chip", item.name || "—");
-              if (item.path) li.title = item.path;
-              ul.append(li);
-            });
-          section.append(ul);
-          infoBox.append(section);
-        });
-    }
-    body.append(infoBox);
-  }
-
-  function renderAgents(agent) {
-    const file = agent.agents_file || {};
-    const body = $("dsh-agents");
-    const summary = clearMeta("dsh-agents-summary");
-    const info = linkInfo(file.state);
-    if (summary) summary.append(badge(info[1], info[0]));
-    clear(body);
-    const wrap = h("div", "padded");
-    wrap.append(
-      factsGrid([
-        { label: "Общий файл инструкций", value: codePath(file.path) },
-        { label: "Ссылка в доме DSH", value: codePath(file.live_path) },
-        {
-          label: "Состояние ссылки",
-          value: badge(info[1], info[0]),
-        },
-        {
-          label: "Файл",
-          value: file.exists
-            ? `${file.size} ${plural(file.size, "байт", "байта", "байт")}`
-            : "не найден",
-        },
-      ]),
-    );
-    if (!goodLink(file.state)) {
-      wrap.append(
-        hint(
-          "Ссылка AGENTS.md в доме DSH отсутствует или сломана. Это часть инструкций DSH; ссылку пересобирает agent-core sync.",
-          "warn",
-        ),
-      );
-    }
-    body.append(wrap);
-  }
-
-  function renderDshToolChecks(agent) {
-    const targets = agent.tool_checks || [];
+  function renderToolChecks(agent) {
+    const checks = agent.tool_checks || [];
     const body = $("dsh-tool-checks");
-    clear(body);
-    if (!targets.length) {
-      body.append(
-        emptyBlock(
-          "Нет проверок инструментов",
-          "В профиле DSH не задано ни одной активной проверки инструментов. MCP и LSP проверяются в своих разделах.",
-        ),
-      );
+    if (!body) return;
+    if (checks.length === 0) {
+      body.innerHTML = emptyBlock("Проверок для DSH нет.");
       return;
     }
-    const agentId = agent.id || "dsh";
-    const rows = targets.map((target) => {
-      const check = checkCell(
-        "agent_tool",
-        agentId,
-        target.id,
-        target.name || target.id,
-        "не проверялся",
-        "neutral",
-      );
-      return [
-        nameCell(target.name || target.id, target.id && target.id !== target.name ? `id: ${target.id}` : ""),
-        stack(badge("инструмент DSH", "dsh"), h("span", "cell-sub", "ручная проверка доступности")),
-        check,
-      ];
-    });
-    body.append(table(["Проверка", "Область", "Результат"], rows));
+    body.innerHTML = checks
+      .map(
+        (check) => `<div class="check-row" role="listitem">
+          <div>
+            <div class="check-title">${esc(check.name)}</div>
+            <div class="check-desc">${esc(check.description || "Диагностика инструмента, подключённого к DSH.")}</div>
+          </div>
+          <div class="check-control">${checkControls("agent_tool", agent.id, check.id, check.name)}</div>
+        </div>`
+      )
+      .join("");
   }
 
   function renderHome(agent) {
     const home = agent.home || {};
     const body = $("dsh-home");
-    const summary = clearMeta("dsh-home-summary");
-    if (summary) {
-      summary.append(badge(home.exists ? "дом создан" : "дом не найден", home.exists ? "ok" : "warn"));
+    if (!body) return;
+    const rows = [
+      ["Каталог", home.path ? `<code class="path">${pathHtml(home.path)}</code>` : "—"],
+      ["Состояние", home.exists ? statusBadge("на месте", "ok") : statusBadge("не найден", "err")]
+    ];
+    body.innerHTML = `<div class="info-grid">${rows
+      .map(
+        ([label, value]) =>
+          `<div class="info-row"><span class="info-label">${esc(label)}</span><span class="info-value">${value}</span></div>`
+      )
+      .join("")}</div>
+      <div class="counts" role="list" aria-label="Содержимое дома">
+        <div class="count" role="listitem"><div class="count-value">${esc(home.sessions ?? 0)}</div><div class="count-label">сессий</div></div>
+        <div class="count" role="listitem"><div class="count-value">${esc(home.storages ?? 0)}</div><div class="count-label">хранилищ</div></div>
+        <div class="count" role="listitem"><div class="count-value">${esc(home.attachments ?? 0)}</div><div class="count-label">вложений</div></div>
+      </div>`;
+  }
+
+  function renderDsh(overview) {
+    const agent = (overview.agents || [])[0];
+    if (!agent) {
+      for (const id of ["dsh-profile", "dsh-mcp", "dsh-plugins", "dsh-bundles", "dsh-tool-checks", "dsh-home"]) {
+        const node = $(id);
+        if (node) node.innerHTML = emptyBlock("Агент DSH не описан в обзоре.");
+      }
+      return;
     }
-    clear(body);
-    const wrap = h("div", "padded");
-    wrap.append(
-      factsGrid([
-        { label: "Путь DSH_HOME", value: codePath(home.path) },
-        {
-          label: "Состояние",
-          value: badge(home.exists ? "создан" : "не найден", home.exists ? "ok" : "warn"),
-        },
-        {
-          label: "Сессии",
-          value: `${home.sessions || 0} ${plural(home.sessions || 0, "сессия", "сессии", "сессий")}`,
-        },
-        {
-          label: "Хранилища",
-          value: `${home.storages || 0} ${plural(home.storages || 0, "хранилище", "хранилища", "хранилищ")}`,
-        },
-        {
-          label: "Вложения",
-          value: `${home.attachments || 0} ${plural(home.attachments || 0, "вложение", "вложения", "вложений")}`,
-        },
-      ]),
-    );
-    if (!home.exists) {
-      wrap.append(
-        hint("Дом DSH ещё не создан. Его создаёт запуск DSH или agent-core sync.", "warn"),
-      );
+    renderProfile(agent);
+    renderPlugins(agent);
+    renderMcp(agent);
+    renderToolChecks(agent);
+    renderHome(agent);
+  }
+
+  /* ───────────── Система ───────────── */
+
+  function stateLabel(stateName) {
+    if (stateName === "ok") return { text: "сходится", tone: "ok" };
+    if (stateName === "MISSING" || stateName === "missing") return { text: "не найдено", tone: "err" };
+    if (stateName === "DRIFT" || stateName === "drift" || stateName === "changed" || stateName === "stale" || stateName === "version_drift") {
+      return { text: "расхождение", tone: "warn" };
     }
-    body.append(wrap);
+    if (stateName === "extra" || stateName === "extra_in_live") return { text: "лишнее", tone: "warn" };
+    return { text: stateName || "—", tone: "warn" };
   }
 
-  /* ---------- System ---------- */
-
-  function planStateInfo(stateValue) {
-    const key = String(stateValue || "").toUpperCase();
-    return PLAN_STATE[key] || ["neutral", stateValue || "неизвестно"];
-  }
-
-  function auditStateInfo(stateValue) {
-    const key = String(stateValue || "").toUpperCase();
-    return AUDIT_STATE[key] || ["neutral", stateValue || "неизвестно"];
-  }
-
-  function renderSystem() {
-    const ov = state.overview;
-    if (!ov) return;
-    const core = ov.core || {};
+  function renderSystem(overview) {
+    const core = overview.core || {};
     const binary = core.binary || {};
-    const summary = core.summary || {};
-    const lock = core.lock || {};
 
-    const binBody = clear($("core-binary"));
-    binBody.append(
-      factsGrid(
-        [
-          { label: "Версия", value: binary.version || "—" },
-          {
-            label: "Сборка",
-            value: [binary.commit, binary.date].filter(Boolean).join(" · ") || "—",
-          },
-          { label: "Go", value: binary.go || "—" },
-          { label: "Путь к бинарнику", value: codePath(binary.path) },
-          { label: "Режим", value: core.mode || "—" },
-          { label: "Корень", value: codePath(ov.root) },
-        ],
-        3,
-      ),
-    );
-
-    const compSummary = clearMeta("components-summary");
-    if (compSummary) {
-      const ok = summary.ok || 0;
-      const drift = summary.drift || 0;
-      const missing = summary.missing || 0;
-      compSummary.append(
-        badge(`ок ${ok}`, ok ? "ok" : "neutral"),
-        badge(`расходится ${drift}`, drift ? "warn" : "neutral"),
-        badge(`нет ${missing}`, missing ? "err" : "neutral"),
-      );
-      if (summary.changes) compSummary.append(badge(`изменений ${summary.changes}`, "warn"));
+    const binaryBody = $("core-binary");
+    if (binaryBody) {
+      const unknown = (value) => (value && value !== "unknown" ? value : "неизвестен");
+      const rows = [
+        ["Версия", binary.version || "—"],
+        ["Коммит", unknown(binary.commit)],
+        ["Сборка", unknown(binary.date)],
+        ["Go", binary.go || "—"],
+        ["Путь", binary.path ? `<code class="path">${pathHtml(binary.path)}</code>` : "—"]
+      ];
+      binaryBody.innerHTML = `<div class="info-grid">${rows
+        .map(
+          ([label, value]) =>
+            `<div class="info-row"><span class="info-label">${esc(label)}</span><span class="info-value">${value}</span></div>`
+        )
+        .join("")}</div>`;
     }
 
-    const compBody = clear($("core-components"));
     const components = core.components || [];
-    if (!components.length) {
-      compBody.append(emptyBlock("Компонентов нет", "Сверка не вернула ни одной строки: проверьте рабочую конфигурацию."));
-    } else {
-      const rows = components.map((item) => {
-        const info = planStateInfo(item.state);
-        const name = nameCell(item.component || "—", item.type || "");
-        const want = item.want ? codePath(item.want) : "—";
-        const have = item.have ? codePath(item.have) : "—";
-        const status = stack(
-          badge(info[1], info[0]),
-          item.action ? h("span", "cell-sub", `действие: ${item.action}`) : null,
-        );
-        return [name, want, have, status];
-      });
-      compBody.append(table(["Компонент", "Ожидается", "На самом деле", "Статус"], rows));
+    const componentsBody = $("core-components");
+    const componentsSummary = $("core-components-summary");
+    if (componentsSummary) {
+      const ok = components.filter((component) => component.state === "ok").length;
+      const drift = components.filter((component) => component.state && component.state !== "ok" && component.state !== "MISSING").length;
+      const missing = components.filter((component) => component.state === "MISSING").length;
+      componentsSummary.textContent = `${ok} ок${drift ? ` · ${drift} ${plural(drift, "расхождение", "расхождения", "расхождений")}` : ""}${missing ? ` · ${missing} ${plural(missing, "нет", "нет", "нет")}` : ""}`;
+    }
+    if (componentsBody) {
+      if (components.length === 0) {
+        componentsBody.innerHTML = emptyBlock("Компоненты не перечислены.");
+      } else {
+        componentsBody.innerHTML = `<table class="data-table">
+          <thead><tr>
+            <th scope="col">Компонент</th>
+            <th scope="col">Тип</th>
+            <th scope="col">Ожидается</th>
+            <th scope="col">Есть</th>
+            <th scope="col">Состояние</th>
+          </tr></thead>
+          <tbody>
+            ${components
+              .map((component) => {
+                const info = stateLabel(component.state);
+                return `<tr>
+                  <td data-label="Компонент" class="cell-title">${esc(component.component)}</td>
+                  <td data-label="Тип">${esc(component.type || "—")}</td>
+                  <td data-label="Ожидается" class="cell-path">${component.want ? `<code class="path">${pathHtml(component.want)}</code>` : "—"}</td>
+                  <td data-label="Есть" class="cell-path">${component.have ? `<code class="path">${pathHtml(component.have)}</code>` : "—"}</td>
+                  <td data-label="Состояние" class="cell-status">${statusBadge(info.text, info.tone)}</td>
+                </tr>`;
+              })
+              .join("")}
+          </tbody>
+        </table>`;
+      }
     }
 
-    const lockSummary = clearMeta("lock-summary");
+    const lock = core.lock || {};
+    const lockBody = $("core-lock");
+    const lockSummary = $("core-lock-summary");
     if (lockSummary) {
+      lockSummary.textContent = !lock.present
+        ? "не создан"
+        : lock.error
+          ? "ошибка"
+          : lock.drift > 0
+            ? `дрейф ${lock.drift}`
+            : "без дрейфа";
+    }
+    if (lockBody) {
       if (!lock.present) {
-        lockSummary.append(badge("не создан", "warn"));
-      } else if (lock.drift) {
-        lockSummary.append(badge(`дрейф ${lock.drift}`, "err"));
+        lockBody.innerHTML = `<p class="lock-summary">Lock-файл ещё не создан. Запустите <code class="path">agent-core lock</code>, чтобы зафиксировать версии и контрольные суммы.</p>`;
+      } else if (lock.error) {
+        lockBody.innerHTML = `<p class="hint">${esc(lock.error)}</p>`;
       } else {
-        lockSummary.append(badge("без дрейфа", "ok"));
+        const audit = lock.audit || [];
+        const rows = [
+          ["Создан", lock.generated ? formatDateTime(lock.generated) : "—"],
+          ["Инструментов", lock.tools ?? "—"],
+          ["Файлов профиля", lock.profile_files ?? "—"],
+          ["Дрейф", lock.drift ? `${lock.drift}` : "0"]
+        ];
+        const auditTable = audit.length
+          ? `<div class="table-wrap"><table class="data-table">
+              <thead><tr>
+                <th scope="col">Что</th>
+                <th scope="col">В lock</th>
+                <th scope="col">На диске</th>
+                <th scope="col">Статус</th>
+              </tr></thead>
+              <tbody>
+                ${audit
+                  .map((row) => {
+                    const info = stateLabel(row.state);
+                    return `<tr>
+                      <td data-label="Что" class="cell-title">${esc(row.name)}${row.note ? `<div class="cell-sub">${esc(row.note)}</div>` : ""}</td>
+                      <td data-label="В lock" class="cell-path"><code class="path">${pathHtml(row.lock || "—")}</code></td>
+                      <td data-label="На диске" class="cell-path"><code class="path">${pathHtml(row.disk || "—")}</code></td>
+                      <td data-label="Статус" class="cell-status">${statusBadge(info.text, info.tone)}</td>
+                    </tr>`;
+                  })
+                  .join("")}
+              </tbody>
+            </table></div>`
+          : `<p class="lock-summary">Аудит пуст: все записи совпадают.</p>`;
+        lockBody.innerHTML = `<div class="lock-grid">
+          <div class="info-grid">${rows
+            .map(
+              ([label, value]) =>
+                `<div class="info-row"><span class="info-label">${esc(label)}</span><span class="info-value">${esc(value)}</span></div>`
+            )
+            .join("")}</div>
+          ${auditTable}
+        </div>`;
       }
     }
 
-    const lockBody = clear($("core-lock"));
-    if (!lock.present) {
-      lockBody.append(
-        emptyBlock(
-          "Lock не создан",
-          lock.error
-            ? `Файл lock отсутствует или не читается: ${lock.error}. Зафиксируйте снимок командой agent-core lock.`
-            : "Снимок версий и отпечатков ещё не зафиксирован. Его создаёт команда agent-core lock.",
-        ),
-      );
-    } else {
-      const pad = h("div", "padded");
-      pad.append(
-        factsGrid([
-          { label: "Создан", value: formatTime(lock.generated) },
-          { label: "Инструментов в снимке", value: String(lock.tools || 0) },
-          { label: "Файлов профиля", value: String(lock.profile_files || 0) },
-          {
-            label: "Дрейф",
-            value: lock.error
-              ? hint(`Ошибка сверки: ${lock.error}`, "err")
-              : badge(lock.drift ? `расхождений ${lock.drift}` : "нет", lock.drift ? "err" : "ok"),
-          },
-        ]),
-      );
-      lockBody.append(pad);
-      const audit = lock.audit || [];
-      if (audit.length) {
-        const rows = audit.map((row) => {
-          const info = auditStateInfo(row.state);
-          const name = nameCell(row.name || "—", row.note && row.note !== row.name ? row.note : "");
-          return [
-            name,
-            row.lock ? codePath(row.lock) : "—",
-            row.disk ? codePath(row.disk) : "—",
-            badge(info[1], info[0]),
-          ];
-        });
-        lockBody.append(table(["Что проверялось", "В lock", "На диске", "Статус"], rows));
-      } else {
-        lockBody.append(hint("В lock нет записей аудита: снимок пуст.", "warn"));
-      }
-    }
-
-    const pathRows = clear($("core-paths"));
     const paths = core.paths || {};
-    const rows = PATH_ROWS.filter(([key]) => paths[key]).map(([key, label]) => [
-      h("span", null, label),
-      codePath(paths[key]),
-    ]);
-    if (!rows.length) {
-      pathRows.append(emptyBlock("Пути не заданы", "Раскладка XDG не вернула ни одного пути."));
-    } else {
-      pathRows.append(table(["Что", "Где"], rows));
-    }
-    const pathsSummary = $("paths-summary");
-    if (pathsSummary) {
-      pathsSummary.textContent = `${rows.length} ${plural(rows.length, "путь", "пути", "путей")}`;
+    const pathsBody = $("core-paths");
+    if (pathsBody) {
+      const rows = PATH_ROWS.filter(([key]) => paths[key] !== undefined)
+        .map(
+          ([key, label]) =>
+            `<div class="path-row"><span class="path-key">${esc(label)}</span><span class="path-value"><code class="path">${pathHtml(paths[key] || "—")}</code></span></div>`
+        )
+        .join("");
+      pathsBody.innerHTML = rows || emptyBlock("Пути не переданы.");
     }
   }
 
-  /* ---------- Meta, health, flags ---------- */
+  /* ───────────── Общий рендер и загрузка ───────────── */
 
-  function updateMeta() {
-    const ov = state.overview;
-    if (!ov) return;
-    const when = formatTime(ov.generated_at);
-    if ($("meta-updated")) $("meta-updated").textContent = `обновлено ${when}`;
-    if ($("footer-updated")) $("footer-updated").textContent = `Данные на ${when}`;
+  function renderBanner() {
+    const banner = $("banner");
+    if (!banner) return;
+    if (!state.error) {
+      banner.hidden = true;
+      banner.textContent = "";
+      return;
+    }
+    banner.hidden = false;
+    banner.textContent = `Не удалось загрузить данные: ${state.error}`;
   }
 
-  function updateHealth() {
-    const pill = $("health-pill");
-    if (!pill) return;
-    pill.className = "health-pill";
-    if (state.loading && !state.overview) {
-      pill.classList.add("is-loading");
-      pill.textContent = "Загрузка…";
-      pill.title = "Загрузка данных";
-      return;
+  function renderHeaderMeta(overview) {
+    const updated = $("updated");
+    const generated = $("generated");
+    if (updated) {
+      updated.textContent = overview
+        ? `обновлено в ${formatTime(new Date().toISOString())}`
+        : "загрузка…";
     }
-    if (!state.overview) {
-      pill.classList.add("is-err");
-      pill.textContent = "Нет данных";
-      pill.title = "Данные не загружены";
-      return;
-    }
-    if (state.loadError) {
-      pill.classList.add("is-err");
-      pill.textContent = "Нет свежих данных";
-      pill.title = "Не удалось обновить данные";
-      return;
-    }
-    const total = allIssues().length;
-    if (total) {
-      pill.classList.add("is-warn");
-      pill.textContent = `${total} ${plural(total, "замечание", "замечания", "замечаний")}`;
-      pill.title = "Открыть список замечаний";
-      return;
-    }
-    pill.classList.add("is-ok");
-    pill.textContent = "Расхождений нет";
-    pill.title = "Открыть обзор";
-  }
-
-  function setFlag(tab, count) {
-    const el = document.querySelector(`[data-flag-for="${tab}"]`);
-    if (!el) return;
-    if (count > 0) {
-      el.textContent = String(count);
-      el.hidden = false;
-      el.setAttribute("aria-hidden", "true");
-      el.title = `Требует внимания: ${count}`;
-    } else {
-      el.textContent = "";
-      el.hidden = true;
-      el.removeAttribute("title");
+    if (generated) {
+      generated.textContent = overview ? formatDateTime(overview.generated_at) : "—";
     }
   }
-
-  function updateFlags() {
-    const ov = state.overview;
-    if (!ov) {
-      ["overview", "general", "dsh", "system"].forEach((tab) => setFlag(tab, 0));
-      return;
-    }
-    const derived = derivedIssues();
-    const failed = failedChecks();
-    const count = (tab) =>
-      derived.filter((issue) => issue.tab === tab).length +
-      failed.filter((item) => {
-        if (item.kind === "mcp" || item.kind === "agent_tool") return tab === "dsh";
-        return tab === "general";
-      }).length;
-    const general = count("general");
-    const dsh = count("dsh");
-    const system = count("system");
-    setFlag("overview", 0);
-    setFlag("general", general);
-    setFlag("dsh", dsh);
-    setFlag("system", system);
-  }
-
-  /* ---------- Orchestration ---------- */
 
   function renderAll() {
-    if (!state.overview) return;
-    renderOverview();
-    renderTools();
-    renderLsp();
-    renderFormatters();
-    renderDsh();
-    renderSystem();
-    updateMeta();
-    updateFlags();
-    updateHealth();
+    renderBanner();
+    const overview = state.overview;
+    if (!overview) {
+      renderHeaderMeta(null);
+      const health = $("health-pill");
+      if (health) {
+        health.dataset.tone = "neutral";
+        $("health-text").textContent = state.loading ? "Загружаем…" : "Нет данных";
+      }
+      return;
+    }
+    const issues = collectIssues(overview);
+    renderHealth(overview, issues);
+    renderIssues(overview, issues);
+    renderOverview(overview);
+    renderTools(overview);
+    renderServices(overview);
+    renderLsp(overview);
+    renderFormatters(overview);
+    renderSkills(overview);
+    renderAgentsFile(overview);
+    renderDsh(overview);
+    renderSystem(overview);
+    renderHeaderMeta(overview);
+    updateAllCheckButtons();
   }
 
-  function initToolbar() {
-    const search = $("tool-search");
-    if (search) {
-      search.addEventListener("input", () => {
-        state.toolQuery = search.value || "";
-        renderTools();
-      });
+  async function loadOverview(manual) {
+    if (state.loading) return;
+    state.loading = true;
+    const refresh = $("refresh");
+    if (refresh) {
+      refresh.disabled = true;
+      refresh.setAttribute("aria-busy", "true");
     }
-    const filters = $("tool-filters");
-    if (filters) {
-      filters.addEventListener("click", (event) => {
-        const btn = event.target.closest("[data-tool-filter]");
-        if (!btn || !filters.contains(btn)) return;
-        state.toolFilter = btn.dataset.toolFilter || "all";
-        renderTools();
-      });
-    }
-    const skillSearch = $("skill-search");
-    if (skillSearch) {
-      skillSearch.addEventListener("input", () => {
-        state.skillQuery = skillSearch.value || "";
-        const agent = getDshAgent();
-        if (agent) renderSkills(agent);
-      });
+    if (!state.overview) renderAll();
+    try {
+      const response = await fetch("/api/overview", { cache: "no-store" });
+      const data = await readJSON(response);
+      state.overview = data;
+      state.error = "";
+      renderAll();
+      if (manual) showToast("Данные обновлены");
+    } catch (error) {
+      state.error = error && error.message ? error.message : String(error);
+      renderAll();
+      showToast("Не удалось обновить данные");
+    } finally {
+      state.loading = false;
+      if (refresh) {
+        refresh.disabled = false;
+        refresh.removeAttribute("aria-busy");
+      }
+      renderHeaderMeta(state.overview);
     }
   }
 
-  function initActions() {
+  /* ───────────── События ───────────── */
+
+  function bindEvents() {
+    document.querySelectorAll('[role="tab"]').forEach((button) => {
+      button.addEventListener("click", () => goTab(button.dataset.tab));
+    });
+
+    const tablist = document.querySelector('[role="tablist"]');
+    if (tablist) {
+      tablist.addEventListener("keydown", (event) => {
+        const current = event.target.closest('[role="tab"]');
+        if (!current) return;
+        const tabs = [...tablist.querySelectorAll('[role="tab"]')];
+        const index = tabs.indexOf(current);
+        let next = -1;
+        if (event.key === "ArrowDown" || event.key === "ArrowRight") next = (index + 1) % tabs.length;
+        else if (event.key === "ArrowUp" || event.key === "ArrowLeft") next = (index - 1 + tabs.length) % tabs.length;
+        else if (event.key === "Home") next = 0;
+        else if (event.key === "End") next = tabs.length - 1;
+        if (next < 0) return;
+        event.preventDefault();
+        goTab(tabs[next].dataset.tab);
+        tabs[next].focus();
+      });
+    }
+
     document.addEventListener("click", (event) => {
-      const checkBtn = event.target.closest("[data-check-kind]");
-      if (checkBtn && !checkBtn.disabled) {
-        handleCheckClick(checkBtn);
+      const target = event.target instanceof Element ? event.target : null;
+      if (!target) return;
+
+      const themeToggle = target.closest("#theme-toggle");
+      if (themeToggle) {
+        applyTheme(state.theme === "dark" ? "light" : "dark", true);
         return;
       }
-      const gotoBtn = event.target.closest("[data-goto-tab]");
-      if (gotoBtn) {
-        if (gotoBtn.tagName === "A") event.preventDefault();
-        const tab = gotoBtn.dataset.gotoTab;
-        if (!TABS[tab]) return;
-        setTab(tab, {});
-        const section = gotoBtn.dataset.gotoSection;
-        const panel = $(TABS[tab].panel);
-        if (panel) panel.focus({ preventScroll: true });
-        if (section) {
-          window.requestAnimationFrame(() => scrollToSection(section));
-        } else {
-          window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? "auto" : "smooth" });
-        }
+
+      const healthPill = target.closest("#health-pill");
+      if (healthPill) {
+        goTab("overview");
+        scrollToAnchor("overview-issues");
+        return;
+      }
+
+      const tabLink = target.closest("[data-tab-link]");
+      if (tabLink) {
+        event.preventDefault();
+        goTab(tabLink.dataset.tabLink);
+        return;
+      }
+
+      const jump = target.closest("[data-tab-jump]");
+      if (jump) {
+        const tab = jump.dataset.tabJump;
+        goTab(tab);
+        if (jump.dataset.anchor) scrollToAnchor(jump.dataset.anchor);
+        return;
+      }
+
+      const filter = target.closest("[data-tool-filter]");
+      if (filter) {
+        state.tools.filter = filter.dataset.toolFilter || "all";
+        document.querySelectorAll("[data-tool-filter]").forEach((button) => {
+          button.setAttribute("aria-pressed", button === filter ? "true" : "false");
+        });
+        if (state.overview) renderTools(state.overview);
+        return;
+      }
+
+      const refresh = target.closest("#refresh");
+      if (refresh) {
+        loadOverview(true);
+        return;
+      }
+
+      const check = target.closest("[data-check-kind]");
+      if (check && !check.disabled) {
+        const kind = check.dataset.checkKind || "";
+        const agent = check.dataset.checkAgent || "";
+        const all = check.dataset.checkAll === "1";
+        const id = check.dataset.checkId || "";
+        if (all) runCheck(kind, agent, "", true);
+        else runCheck(kind, agent, id, false);
       }
     });
 
-    const health = $("health-pill");
-    if (health) {
-      health.addEventListener("click", () => {
-        setTab("overview", {});
-        const hasIssues = allIssues().length > 0;
-        window.requestAnimationFrame(() => {
-          if (hasIssues) {
-            scrollToSection("issues-title");
-          } else {
-            window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? "auto" : "smooth" });
-          }
-        });
-      });
-    }
+    document.addEventListener("input", (event) => {
+      const input = event.target;
+      if (!(input instanceof HTMLInputElement)) return;
+      if (input.id === "tool-filter") {
+        state.tools.query = input.value;
+        if (state.overview) renderTools(state.overview);
+      } else if (input.id === "lsp-filter") {
+        state.lsp.query = input.value;
+        if (state.overview) renderLsp(state.overview);
+      } else if (input.id === "formatter-filter") {
+        state.formatters.query = input.value;
+        if (state.overview) renderFormatters(state.overview);
+      } else if (input.id === "skill-filter") {
+        state.skills.query = input.value;
+        if (state.overview) renderSkills(state.overview);
+      }
+    });
 
-    const refresh = $("refresh");
-    if (refresh) {
-      refresh.addEventListener("click", () => loadOverview(true));
-    }
-    const theme = $("theme-toggle");
-    if (theme) {
-      theme.addEventListener("click", () => {
-        const current = document.documentElement.dataset.theme === "light" ? "light" : "dark";
-        applyTheme(current === "dark" ? "light" : "dark", true);
-      });
-    }
-  }
-
-  function initLiveRegion() {
-    liveRegion = h("div", "visually-hidden");
-    liveRegion.id = "sr-status";
-    liveRegion.setAttribute("role", "status");
-    liveRegion.setAttribute("aria-live", "polite");
-    liveRegion.setAttribute("aria-atomic", "true");
-    document.body.append(liveRegion);
+    window.addEventListener("hashchange", () => {
+      activateTab(tabFromHash(), { scroll: false });
+    });
   }
 
   function init() {
     initTheme();
-    initLiveRegion();
-    initTabs();
-    window.addEventListener("hashchange", handleHashChange);
-    initToolbar();
-    initActions();
-    const hashTab = tabFromHash();
-    if (hashTab) setTab(hashTab, { updateHash: false });
-    else setTab("overview", { updateHash: false });
+    bindEvents();
+    if (!window.location.hash) {
+      history.replaceState(null, "", "#overview");
+    }
+    activateTab(tabFromHash(), { scroll: false });
     loadOverview(false);
   }
 

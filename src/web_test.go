@@ -103,12 +103,20 @@ func TestWebUIGeneralAndAgentTabs(t *testing.T) {
 		`id="global-tools"`,
 		`id="global-lsp"`,
 		`id="formatters-body"`,
+		`id="global-services"`,
+		`id="global-skills"`,
+		`id="global-agents"`,
+		`id="sec-services"`,
+		`id="sec-skills"`,
+		`id="sec-agents"`,
+		`id="tool-filter"`,
+		`id="lsp-filter"`,
+		`id="formatter-filter"`,
+		`id="skill-filter"`,
 		`id="dsh-profile"`,
 		`id="dsh-mcp"`,
 		`id="dsh-plugins"`,
 		`id="dsh-bundles"`,
-		`id="dsh-skills"`,
-		`id="dsh-agents"`,
 		`id="dsh-tool-checks"`,
 		`id="dsh-home"`,
 		`id="core-components"`,
@@ -123,8 +131,8 @@ func TestWebUIGeneralAndAgentTabs(t *testing.T) {
 	for _, old := range []string{
 		`id="tab-global"`,
 		`id="panel-global"`,
-		`id="global-skills"`,
-		`id="global-agents"`,
+		`id="dsh-skills"`,
+		`id="dsh-agents"`,
 		`id="dsh-lsp"`,
 		`id="dsh-tools"`,
 		`id="tab-core"`,
@@ -151,7 +159,7 @@ func TestWebUIGeneralAndAgentTabs(t *testing.T) {
 	dshPanel := panel(`id="panel-dsh"`, `id="panel-system"`)
 	systemPanel := panel(`id="panel-system"`, `</main>`)
 
-	for _, commonOnly := range []string{`id="global-tools"`, `id="global-lsp"`, `id="formatters-body"`, `id="sec-tools"`, `id="sec-lsp"`, `id="sec-formatters"`} {
+	for _, commonOnly := range []string{`id="global-tools"`, `id="global-lsp"`, `id="formatters-body"`, `id="global-services"`, `id="global-skills"`, `id="global-agents"`, `id="sec-tools"`, `id="sec-services"`, `id="sec-lsp"`, `id="sec-formatters"`, `id="sec-skills"`, `id="sec-agents"`} {
 		if !strings.Contains(generalPanel, commonOnly) {
 			t.Errorf("general panel missing %s", commonOnly)
 		}
@@ -161,7 +169,7 @@ func TestWebUIGeneralAndAgentTabs(t *testing.T) {
 			}
 		}
 	}
-	for _, dshOnly := range []string{`id="dsh-profile"`, `id="dsh-mcp"`, `id="dsh-skills"`, `id="dsh-agents"`, `id="dsh-tool-checks"`, `id="dsh-home"`} {
+	for _, dshOnly := range []string{`id="dsh-profile"`, `id="dsh-mcp"`, `id="dsh-plugins"`, `id="dsh-bundles"`, `id="dsh-tool-checks"`, `id="dsh-home"`} {
 		if !strings.Contains(dshPanel, dshOnly) {
 			t.Errorf("DSH panel missing %s", dshOnly)
 		}
@@ -309,6 +317,113 @@ func TestWebHandlerCheckValidation(t *testing.T) {
 	}
 }
 
+func TestParseSharedServices(t *testing.T) {
+	raw := `- insert:
+    - id: web-stack
+      name: dsh-web-stack
+      config:
+        searxngURL: http://127.0.0.1:8888
+        crawl4aiURL: http://127.0.0.1:11235
+`
+	services, err := parseSharedServices([]byte(raw))
+	if err != nil {
+		t.Fatalf("parseSharedServices: %v", err)
+	}
+	if len(services) != 2 {
+		t.Fatalf("services = %+v, want 2", services)
+	}
+	if services[0].ID != "searxng" || services[0].URL != "http://127.0.0.1:8888" {
+		t.Errorf("searxng = %+v", services[0])
+	}
+	if services[1].ID != "crawl4ai" || services[1].URL != "http://127.0.0.1:11235" {
+		t.Errorf("crawl4ai = %+v", services[1])
+	}
+	if services[0].Source != "web-stack" {
+		t.Errorf("source = %q, want web-stack", services[0].Source)
+	}
+}
+
+func TestParseSharedServicesEmpty(t *testing.T) {
+	for _, raw := range []string{"", "[]", "- id: other\n  config:\n    searxngURL: http://x\n", "- id: web-stack\n  config: {}\n"} {
+		services, err := parseSharedServices([]byte(raw))
+		if err != nil {
+			t.Fatalf("parseSharedServices(%q): %v", raw, err)
+		}
+		if len(services) != 0 {
+			t.Errorf("parseSharedServices(%q) = %+v, want empty", raw, services)
+		}
+	}
+}
+
+func TestCheckWebService(t *testing.T) {
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.RequestURI())
+		if r.URL.Path == "/health" {
+			http.Error(w, "boom", http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer srv.Close()
+
+	detail, err := checkWebService(webService{ID: "searxng", URL: srv.URL + "/search?q=x"}, time.Second)
+	if err != nil || detail != "HTTP 200" {
+		t.Fatalf("searxng check = %q, %v", detail, err)
+	}
+	if paths[len(paths)-1] != "/search?q=x" {
+		t.Errorf("searxng requested %q, want /search?q=x", paths[len(paths)-1])
+	}
+
+	detail, err = checkWebService(webService{ID: "crawl4ai", URL: srv.URL + "?token=1"}, time.Second)
+	if err == nil || detail != "HTTP 503" {
+		t.Fatalf("broken crawl4ai check = %q, %v, want HTTP 503", detail, err)
+	}
+	if paths[len(paths)-1] != "/health" {
+		t.Errorf("crawl4ai requested %q, want /health", paths[len(paths)-1])
+	}
+}
+
+func TestRunWebChecksServices(t *testing.T) {
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer srv.Close()
+
+	root := t.TempDir()
+	live := layoutFor(root).livePatch()
+	if err := os.MkdirAll(filepath.Dir(live), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	patch := "- insert:\n    - id: web-stack\n      name: dsh-web-stack\n      config:\n        searxngURL: " + srv.URL + "\n        crawl4aiURL: " + srv.URL + "\n"
+	if err := os.WriteFile(live, []byte(patch), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	resp, code, err := runWebChecks(root, webCheckRequest{Kind: "service"}, time.Second)
+	if err != nil {
+		t.Fatalf("runWebChecks: %v", err)
+	}
+	if code != http.StatusOK {
+		t.Fatalf("code = %d, want 200", code)
+	}
+	if resp.OK != 2 || resp.Failed != 0 || len(resp.Results) != 2 {
+		t.Fatalf("response = %+v, want 2 successful service checks", resp)
+	}
+	if len(paths) != 2 {
+		t.Errorf("requests = %v, want 2", paths)
+	}
+	seen := map[string]bool{}
+	for _, p := range paths {
+		seen[p] = true
+	}
+	if !seen["/"] || !seen["/health"] {
+		t.Errorf("requests = %v, want / and /health", paths)
+	}
+}
+
 func TestWebOverviewJSON(t *testing.T) {
 	h := newWebHandler(t.TempDir(), time.Second)
 	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8090/api/overview", nil)
@@ -343,12 +458,18 @@ func TestWebOverviewJSON(t *testing.T) {
 	if ov.Global.Formatters == nil {
 		t.Errorf("global formatters should be an empty JSON array, not nil")
 	}
+	if ov.Global.Services == nil {
+		t.Errorf("global services should be an empty JSON array, not nil")
+	}
+	if ov.Global.Skills.Items == nil {
+		t.Errorf("global skills items should be an empty JSON array, not nil")
+	}
+	if ov.Global.AgentsFile.Path == "" {
+		t.Errorf("global AGENTS.md path is empty")
+	}
 	dsh := ov.Agents[0]
 	if dsh.Mcp == nil || dsh.ToolChecks == nil {
 		t.Errorf("agent MCP and checks should be empty JSON arrays, not nil")
-	}
-	if dsh.Skills.Items == nil {
-		t.Errorf("DSH skills items should be an empty JSON array, not nil")
 	}
 }
 

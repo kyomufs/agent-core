@@ -33,45 +33,59 @@ func loadLSP(path string) ([]lspServer, error) {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	for _, op := range ops {
+		if servers, ok := lspServersFromEntry(op); ok {
+			return servers, nil
+		}
 		inserts, ok := op["insert"].([]any)
 		if !ok {
 			continue
 		}
 		for _, item := range inserts {
 			entry, ok := item.(map[string]any)
-			if !ok || fmt.Sprint(entry["id"]) != "lsp-actions" {
-				continue
-			}
-			cfg, ok := entry["config"].(map[string]any)
 			if !ok {
 				continue
 			}
-			servers, ok := cfg["servers"].(map[string]any)
-			if !ok {
-				continue
+			if servers, ok := lspServersFromEntry(entry); ok {
+				return servers, nil
 			}
-			var out []lspServer
-			for name, raw := range servers {
-				spec, ok := raw.(map[string]any)
-				if !ok {
-					continue
-				}
-				command, _ := spec["command"].(string)
-				if command == "" {
-					continue
-				}
-				s := lspServer{Name: name, Command: command}
-				if list, ok := spec["args"].([]any); ok {
-					for _, a := range list {
-						s.Args = append(s.Args, fmt.Sprint(a))
-					}
-				}
-				out = append(out, s)
-			}
-			return out, nil
 		}
 	}
 	return nil, nil
+}
+
+func lspServersFromEntry(entry map[string]any) ([]lspServer, bool) {
+	name := fmt.Sprint(entry["name"])
+	id := fmt.Sprint(entry["id"])
+	if name != "dsh-lsp-actions" && !strings.HasSuffix(id, "-lsp-actions") {
+		return nil, false
+	}
+	cfg, ok := entry["config"].(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	servers, ok := cfg["servers"].(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	out := make([]lspServer, 0, len(servers))
+	for name, raw := range servers {
+		spec, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		command, _ := spec["command"].(string)
+		if command == "" {
+			continue
+		}
+		s := lspServer{Name: name, Command: command}
+		if list, ok := spec["args"].([]any); ok {
+			for _, a := range list {
+				s.Args = append(s.Args, fmt.Sprint(a))
+			}
+		}
+		out = append(out, s)
+	}
+	return out, true
 }
 
 // checkLSP поднимает сервер и ждёт InitializeResult: этого достаточно, чтобы

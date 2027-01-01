@@ -40,11 +40,12 @@ const (
 )
 
 type webOverview struct {
-	GeneratedAt string   `json:"generated_at"`
-	Root        string   `json:"root"`
-	Core        webCore  `json:"core"`
-	Agent       webAgent `json:"agent"`
-	Warnings    []string `json:"warnings,omitempty"`
+	GeneratedAt string        `json:"generated_at"`
+	Root        string        `json:"root"`
+	Core        webCore       `json:"core"`
+	Global      webGlobal     `json:"global"`
+	Agents      []webAgentTab `json:"agents"`
+	Warnings    []string      `json:"warnings,omitempty"`
 }
 
 type webCore struct {
@@ -53,8 +54,13 @@ type webCore struct {
 	Paths      webPaths   `json:"paths"`
 	Components []planItem `json:"components"`
 	Summary    webSummary `json:"summary"`
-	Tools      []toolInfo `json:"tools"`
 	Lock       webLock    `json:"lock"`
+}
+
+type webGlobal struct {
+	Tools      []toolInfo       `json:"tools"`
+	Lsp        []webCheckTarget `json:"lsp"`
+	Formatters []webFormatter   `json:"formatters"`
 }
 
 type webSummary struct {
@@ -102,13 +108,16 @@ type webLock struct {
 	Error        string     `json:"error,omitempty"`
 }
 
-type webAgent struct {
-	Profile    webProfile       `json:"profile"`
-	Mcp        []webCheckTarget `json:"mcp"`
-	Lsp        []webCheckTarget `json:"lsp"`
-	Skills     webSkills        `json:"skills"`
-	AgentsFile webAgentsFile    `json:"agents_file"`
-	Home       webHome          `json:"home"`
+type webAgentTab struct {
+	ID          string           `json:"id"`
+	Name        string           `json:"name"`
+	Description string           `json:"description,omitempty"`
+	Profile     webProfile       `json:"profile"`
+	Mcp         []webCheckTarget `json:"mcp"`
+	ToolChecks  []webCheckTarget `json:"tool_checks"`
+	Home        webHome          `json:"home"`
+	Skills      webSkills        `json:"skills"`
+	AgentsFile  webAgentsFile    `json:"agents_file"`
 }
 
 type webProfile struct {
@@ -139,6 +148,19 @@ type webCheckTarget struct {
 	Name      string `json:"name,omitempty"`
 	Command   string `json:"command,omitempty"`
 	ArgsCount int    `json:"args_count,omitempty"`
+	Path      string `json:"path,omitempty"`
+	Manager   string `json:"manager,omitempty"`
+	Available bool   `json:"available,omitempty"`
+}
+
+type webFormatter struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Languages string `json:"languages"`
+	Command   string `json:"command"`
+	Path      string `json:"path,omitempty"`
+	Manager   string `json:"manager,omitempty"`
+	Exists    bool   `json:"exists"`
 }
 
 type webSkills struct {
@@ -175,6 +197,7 @@ type webHome struct {
 type webCheckRequest struct {
 	Kind      string `json:"kind"`
 	ID        string `json:"id"`
+	Agent     string `json:"agent,omitempty"`
 	TimeoutMS int    `json:"timeout_ms,omitempty"`
 }
 
@@ -446,13 +469,22 @@ func buildWebOverview(root string) webOverview {
 	tools, err := inspectTools(root)
 	if err != nil {
 		warn("инструменты: %v", err)
-		ov.Core.Tools = []toolInfo{}
+		ov.Global.Tools = []toolInfo{}
 	} else {
-		if tools == nil {
-			tools = []toolInfo{}
-		}
-		ov.Core.Tools = tools
+		ov.Global.Tools = webGeneralTools(tools)
 	}
+
+	lsp, err := webLspTargets(root)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			warn("LSP: %v", err)
+		}
+	}
+	if lsp == nil {
+		lsp = []webCheckTarget{}
+	}
+	ov.Global.Lsp = lsp
+	ov.Global.Formatters = webFileFormatters(root)
 
 	lock, lockErr := loadLock(root)
 	ov.Core.Lock.Audit = []auditRow{}
@@ -473,8 +505,17 @@ func buildWebOverview(root string) webOverview {
 		ov.Core.Lock.Drift = drift
 	}
 
+	ov.Agents = buildWebAgentTabs(root, &ov, warn)
+	if ov.Warnings == nil {
+		ov.Warnings = []string{}
+	}
+	return ov
+}
+
+// buildWebAgentTabs собирает вкладки агентов. Сейчас настроен только DSH;
+// новые агенты добавляются сюда, а UI строит вкладки по этому массиву.
+func buildWebAgentTabs(root string, ov *webOverview, warn func(string, ...any)) []webAgentTab {
 	profile, err := webProfileData(root)
-	ov.Agent.Profile = profile
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		warn("профиль DSH: %v", err)
 	}
@@ -485,32 +526,87 @@ func buildWebOverview(root string) webOverview {
 	mcp, err := webMcpTargets(root)
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
-			warn("MCP: %v", err)
+			warn("DSH MCP: %v", err)
 		}
 	}
 	if mcp == nil {
 		mcp = []webCheckTarget{}
 	}
-	ov.Agent.Mcp = mcp
 
-	lsp, err := webLspTargets(root)
-	if err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
-			warn("LSP: %v", err)
+	return []webAgentTab{{
+		ID:          "dsh",
+		Name:        "DSH",
+		Description: "MCP, плагины и среда DeepSeek Harness",
+		Profile:     profile,
+		Mcp:         mcp,
+		ToolChecks:  webAgentToolChecks("dsh"),
+		Home:        webHomeData(root),
+		Skills:      webSkillsData(root),
+		AgentsFile:  webAgentsData(root),
+	}}
+}
+
+// webGeneralTools — инвентарь установленных программ из манифеста. MCP-флаг
+// означает способ подключения в DSH, а не отдельный склад: сам бинарник
+// остаётся общим инструментом и должен быть виден вместе с путём. Команды из
+// шаблона вне манифеста (LSP и прочие зависимости конфигурации DSH) сюда не
+// попадают — для LSP есть отдельная секция.
+func webGeneralTools(tools []toolInfo) []toolInfo {
+	out := make([]toolInfo, 0, len(tools))
+	for _, t := range tools {
+		if !t.InManifest {
+			continue
 		}
+		out = append(out, t)
 	}
-	if lsp == nil {
-		lsp = []webCheckTarget{}
-	}
-	ov.Agent.Lsp = lsp
+	return out
+}
 
-	ov.Agent.Skills = webSkillsData(root)
-	ov.Agent.AgentsFile = webAgentsData(root)
-	ov.Agent.Home = webHomeData(root)
-	if ov.Warnings == nil {
-		ov.Warnings = []string{}
+// webFormatterCatalog — известные форматтеры, которые не привязаны к DSH.
+// Наличие проверяется по тому же PATH, что и у инструментов agent-core.
+var webFormatterCatalog = []webFormatter{
+	{ID: "gofmt", Name: "gofmt", Languages: "Go", Command: "gofmt"},
+	{ID: "ruff", Name: "Ruff", Languages: "Python", Command: "ruff"},
+	{ID: "prettier", Name: "Prettier", Languages: "JS/TS, JSON, CSS, HTML, Markdown", Command: "prettier"},
+	{ID: "shfmt", Name: "shfmt", Languages: "Shell", Command: "shfmt"},
+	{ID: "clang-format", Name: "clang-format", Languages: "C / C++", Command: "clang-format"},
+	{ID: "rustfmt", Name: "rustfmt", Languages: "Rust", Command: "rustfmt"},
+	{ID: "stylua", Name: "StyLua", Languages: "Lua", Command: "stylua"},
+}
+
+// webFileFormatters возвращает каталог с фактическим наличием команды.
+func webFileFormatters(root string) []webFormatter {
+	out := make([]webFormatter, 0, len(webFormatterCatalog))
+	for _, f := range webFormatterCatalog {
+		if p, ok := findInPath(root, f.Command); ok {
+			f.Path = p
+			f.Manager = managerForPath(root, p)
+			f.Exists = true
+		}
+		out = append(out, f)
 	}
-	return ov
+	return out
+}
+
+func webAgentToolChecks(agentID string) []webCheckTarget {
+	switch strings.ToLower(strings.TrimSpace(agentID)) {
+	case "", "dsh":
+		return []webCheckTarget{{ID: "vision-lite", Name: "vision-lite"}}
+	default:
+		return []webCheckTarget{}
+	}
+}
+
+func webAgentPatchPath(root, agentID string) (string, error) {
+	if strings.TrimSpace(agentID) == "" {
+		agentID = "dsh"
+	}
+	switch strings.ToLower(strings.TrimSpace(agentID)) {
+	case "dsh":
+		return layoutFor(root).livePatch(), nil
+	default:
+		return "", fmt.Errorf("агент %q не настроен", agentID)
+	}
 }
 
 func webBinaryInfo() webBinary {
@@ -663,12 +759,18 @@ func webLspTargets(root string) ([]webCheckTarget, error) {
 	}
 	out := make([]webCheckTarget, 0, len(servers))
 	for _, s := range servers {
-		out = append(out, webCheckTarget{
+		target := webCheckTarget{
 			ID:        s.Name,
 			Name:      s.Name,
 			Command:   s.Command,
 			ArgsCount: len(s.Args),
-		})
+		}
+		if p, ok := findInPath(root, s.Command); ok {
+			target.Path = p
+			target.Manager = managerForPath(root, p)
+			target.Available = true
+		}
+		out = append(out, target)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil
@@ -812,9 +914,14 @@ func runWebChecks(root string, req webCheckRequest, defaultTimeout time.Duration
 	}
 	kind := strings.ToLower(strings.TrimSpace(req.Kind))
 	id := strings.TrimSpace(req.ID)
+	agentID := strings.TrimSpace(req.Agent)
 	switch kind {
 	case "mcp":
-		servers, err := loadMCP(layoutFor(root).livePatch())
+		patchPath, err := webAgentPatchPath(root, agentID)
+		if err != nil {
+			return resp, http.StatusBadRequest, err
+		}
+		servers, err := loadMCP(patchPath)
 		if err != nil {
 			return resp, http.StatusInternalServerError, fmt.Errorf("не удалось прочитать MCP: %w", err)
 		}
@@ -858,7 +965,11 @@ func runWebChecks(root string, req webCheckRequest, defaultTimeout time.Duration
 			return res
 		})
 	case "lsp":
-		servers, err := loadLSP(layoutFor(root).livePatch())
+		patchPath, err := webAgentPatchPath(root, agentID)
+		if err != nil {
+			return resp, http.StatusBadRequest, err
+		}
+		servers, err := loadLSP(patchPath)
 		if err != nil {
 			return resp, http.StatusInternalServerError, fmt.Errorf("не удалось прочитать LSP: %w", err)
 		}
@@ -904,7 +1015,6 @@ func runWebChecks(root string, req webCheckRequest, defaultTimeout time.Duration
 	case "tool":
 		all := []webCheckTarget{
 			{ID: "tesseract", Name: "tesseract"},
-			{ID: "vision-lite", Name: "vision-lite"},
 		}
 		targets := all
 		if id != "" {
@@ -931,8 +1041,41 @@ func runWebChecks(root string, req webCheckRequest, defaultTimeout time.Duration
 			res.DurationMS = time.Since(start).Milliseconds()
 			return res
 		})
+	case "agent_tool":
+		if _, err := webAgentPatchPath(root, agentID); err != nil {
+			return resp, http.StatusBadRequest, err
+		}
+		all := webAgentToolChecks(agentID)
+		targets := all
+		if id != "" {
+			targets = nil
+			for _, t := range all {
+				if t.ID == id {
+					targets = append(targets, t)
+				}
+			}
+			if len(targets) == 0 {
+				return resp, http.StatusBadRequest, fmt.Errorf("неизвестная проверка инструмента %q", id)
+			}
+		}
+		if len(targets) == 0 {
+			return resp, http.StatusBadRequest, fmt.Errorf("у агента %q нет проверок инструментов", agentID)
+		}
+		resp.Results = runCheckList(targets, func(t webCheckTarget, _ time.Duration) webCheckResult {
+			start := time.Now()
+			detail, err := checkToolDoctor(root, t.ID, timeout)
+			res := webCheckResult{Kind: "agent_tool", ID: t.ID, Name: t.Name, Detail: detail}
+			if err != nil {
+				res.Status = webCheckStatus(err)
+				res.Error = err.Error()
+			} else {
+				res.Status = "ok"
+			}
+			res.DurationMS = time.Since(start).Milliseconds()
+			return res
+		})
 	default:
-		return resp, http.StatusBadRequest, fmt.Errorf("неизвестный kind %q (mcp, lsp, tool)", req.Kind)
+		return resp, http.StatusBadRequest, fmt.Errorf("неизвестный kind %q (mcp, lsp, tool, agent_tool)", req.Kind)
 	}
 
 	sort.SliceStable(resp.Results, func(i, j int) bool {

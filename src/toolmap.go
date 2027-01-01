@@ -23,6 +23,7 @@ type toolInfo struct {
 	InTemplate bool   `json:"in_template"`
 	MCP        bool   `json:"mcp,omitempty"`
 	Note       string `json:"note,omitempty"`
+	Bin        string `json:"-"`
 }
 
 var (
@@ -128,6 +129,7 @@ func resolveTool(root string, m *Manifest, t Tool, tplBins map[string]string) to
 		InTemplate: hasKey(tplBins, t.targetBin(root)) || hasKey(tplBins, t.Name),
 		MCP:        t.MCP,
 		Version:    t.Version,
+		Bin:        t.targetBin(root),
 	}
 	bin := t.targetBin(root)
 	switch t.provider() {

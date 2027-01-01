@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -76,7 +78,7 @@ func TestWebHandlerRoutesAndSecurityHeaders(t *testing.T) {
 	}
 }
 
-func TestWebUISeparateTabs(t *testing.T) {
+func TestWebUIGeneralAndAgentTabs(t *testing.T) {
 	h := newWebHandler(t.TempDir(), time.Second)
 	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8090/", nil)
 	req.Host = "127.0.0.1:8090"
@@ -88,16 +90,179 @@ func TestWebUISeparateTabs(t *testing.T) {
 	body := rec.Body.String()
 	for _, want := range []string{
 		`role="tablist"`,
-		`id="tab-core"`,
-		`data-tab="core"`,
+		`id="tab-overview"`,
+		`id="tab-general"`,
+		`data-tab="general"`,
+		`id="panel-general"`,
 		`id="tab-dsh"`,
 		`data-tab="dsh"`,
-		`id="panel-core"`,
 		`id="panel-dsh"`,
+		`id="tab-system"`,
+		`data-tab="system"`,
+		`id="panel-system"`,
+		`id="global-tools"`,
+		`id="global-lsp"`,
+		`id="formatters-body"`,
+		`id="dsh-profile"`,
+		`id="dsh-mcp"`,
+		`id="dsh-plugins"`,
+		`id="dsh-bundles"`,
+		`id="dsh-skills"`,
+		`id="dsh-agents"`,
+		`id="dsh-tool-checks"`,
+		`id="dsh-home"`,
+		`id="core-components"`,
+		`id="core-lock"`,
+		`id="core-paths"`,
+		`id="overview-issues"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("index missing %s", want)
 		}
+	}
+	for _, old := range []string{
+		`id="tab-global"`,
+		`id="panel-global"`,
+		`id="global-skills"`,
+		`id="global-agents"`,
+		`id="dsh-lsp"`,
+		`id="dsh-tools"`,
+		`id="tab-core"`,
+		`id="tab-tools"`,
+		`id="panel-core"`,
+		`id="panel-tools"`,
+	} {
+		if strings.Contains(body, old) {
+			t.Errorf("index still contains old tab markup %s", old)
+		}
+	}
+	panel := func(id, next string) string {
+		start := strings.Index(body, id)
+		if start < 0 {
+			t.Fatalf("%s missing", id)
+		}
+		rest := body[start:]
+		if end := strings.Index(rest, next); end >= 0 {
+			return rest[:end]
+		}
+		return rest
+	}
+	generalPanel := panel(`id="panel-general"`, `id="panel-dsh"`)
+	dshPanel := panel(`id="panel-dsh"`, `id="panel-system"`)
+	systemPanel := panel(`id="panel-system"`, `</main>`)
+
+	for _, commonOnly := range []string{`id="global-tools"`, `id="global-lsp"`, `id="formatters-body"`, `id="sec-tools"`, `id="sec-lsp"`, `id="sec-formatters"`} {
+		if !strings.Contains(generalPanel, commonOnly) {
+			t.Errorf("general panel missing %s", commonOnly)
+		}
+		for name, p := range map[string]string{"DSH": dshPanel, "system": systemPanel} {
+			if strings.Contains(p, commonOnly) {
+				t.Errorf("%s panel must not contain common section %s", name, commonOnly)
+			}
+		}
+	}
+	for _, dshOnly := range []string{`id="dsh-profile"`, `id="dsh-mcp"`, `id="dsh-skills"`, `id="dsh-agents"`, `id="dsh-tool-checks"`, `id="dsh-home"`} {
+		if !strings.Contains(dshPanel, dshOnly) {
+			t.Errorf("DSH panel missing %s", dshOnly)
+		}
+		for name, p := range map[string]string{"general": generalPanel, "system": systemPanel} {
+			if strings.Contains(p, dshOnly) {
+				t.Errorf("%s panel must not contain DSH section %s", name, dshOnly)
+			}
+		}
+	}
+	for _, coreOnly := range []string{`id="core-components"`, `id="core-lock"`, `id="core-binary"`, `id="core-paths"`} {
+		if !strings.Contains(systemPanel, coreOnly) {
+			t.Errorf("system panel missing %s", coreOnly)
+		}
+		for name, p := range map[string]string{"general": generalPanel, "DSH": dshPanel} {
+			if strings.Contains(p, coreOnly) {
+				t.Errorf("%s panel must not contain agent-core section %s", name, coreOnly)
+			}
+		}
+	}
+}
+
+func TestWebGeneralTools(t *testing.T) {
+	tools := []toolInfo{
+		{Name: "uv", Kind: "npm", InManifest: true},
+		{Name: "playwright", Kind: "npm", InManifest: true, MCP: true},
+		{Name: "gopls", Kind: "command", InTemplate: true},
+		{Name: "extra", Kind: "command", InTemplate: true},
+	}
+	got := webGeneralTools(tools)
+	if len(got) != 2 {
+		t.Fatalf("general tools = %+v, want uv and playwright", got)
+	}
+	names := map[string]bool{}
+	for _, tool := range got {
+		names[tool.Name] = true
+	}
+	if !names["uv"] || !names["playwright"] {
+		t.Errorf("general tools = %+v, want manifest tools including MCP binary", got)
+	}
+	if names["gopls"] || names["extra"] {
+		t.Errorf("template-only commands leaked into general tools: %+v", got)
+	}
+}
+
+func TestWebFormattersCatalog(t *testing.T) {
+	got := webFileFormatters(t.TempDir())
+	if len(got) != len(webFormatterCatalog) {
+		t.Fatalf("formatters len = %d, want %d", len(got), len(webFormatterCatalog))
+	}
+	for _, f := range got {
+		if f.ID == "" || f.Command == "" || f.Languages == "" {
+			t.Errorf("incomplete formatter entry: %+v", f)
+		}
+		if f.Exists != (f.Path != "") {
+			t.Errorf("formatter %s exists=%v path=%q inconsistent", f.ID, f.Exists, f.Path)
+		}
+	}
+}
+
+func TestLoadLSPPrefixedPluginID(t *testing.T) {
+	patch := `- insert:
+    - id: perrylink-lsp-actions
+      name: dsh-lsp-actions
+      config:
+        servers:
+          go:
+            command: gopls
+            args: [serve]
+`
+	path := filepath.Join(t.TempDir(), "cordis.patch.yml")
+	if err := os.WriteFile(path, []byte(patch), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	servers, err := loadLSP(path)
+	if err != nil {
+		t.Fatalf("loadLSP: %v", err)
+	}
+	if len(servers) != 1 || servers[0].Name != "go" || servers[0].Command != "gopls" {
+		t.Fatalf("servers = %+v, want go/gopls", servers)
+	}
+}
+
+func TestLoadLSPDirectPluginEntry(t *testing.T) {
+	patch := `- id: perrylink-lsp-actions
+  name: dsh-lsp-actions
+  config:
+    servers:
+      python:
+        command: pyright-langserver
+        args: ["--stdio"]
+`
+	path := filepath.Join(t.TempDir(), "cordis.patch.yml")
+	if err := os.WriteFile(path, []byte(patch), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	servers, err := loadLSP(path)
+	if err != nil {
+		t.Fatalf("loadLSP: %v", err)
+	}
+	if len(servers) != 1 || servers[0].Name != "python" || len(servers[0].Args) != 1 {
+		t.Fatalf("servers = %+v, want python with one arg", servers)
 	}
 }
 
@@ -131,6 +296,9 @@ func TestWebHandlerCheckValidation(t *testing.T) {
 	if rec := post(`{"kind":"tool","id":"nope"}`, "http://127.0.0.1:8090"); rec.Code != http.StatusBadRequest {
 		t.Errorf("unknown tool check code = %d, want 400", rec.Code)
 	}
+	if rec := post(`{"kind":"agent_tool","agent":"unknown","id":"vision-lite"}`, "http://127.0.0.1:8090"); rec.Code != http.StatusBadRequest {
+		t.Errorf("unknown agent check code = %d, want 400", rec.Code)
+	}
 
 	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8090/api/check", nil)
 	req.Host = "127.0.0.1:8090"
@@ -163,11 +331,24 @@ func TestWebOverviewJSON(t *testing.T) {
 	if ov.Core.Mode == "" {
 		t.Errorf("mode is empty")
 	}
-	if ov.Agent.Skills.Items == nil {
-		t.Errorf("skills items should be an empty JSON array, not nil")
-	}
-	if ov.Core.Tools == nil {
+	if ov.Global.Tools == nil {
 		t.Errorf("tools should be an empty JSON array, not nil")
+	}
+	if len(ov.Agents) != 1 || ov.Agents[0].ID != "dsh" {
+		t.Fatalf("agents = %+v, want single DSH tab", ov.Agents)
+	}
+	if ov.Global.Lsp == nil {
+		t.Errorf("global LSP should be an empty JSON array, not nil")
+	}
+	if ov.Global.Formatters == nil {
+		t.Errorf("global formatters should be an empty JSON array, not nil")
+	}
+	dsh := ov.Agents[0]
+	if dsh.Mcp == nil || dsh.ToolChecks == nil {
+		t.Errorf("agent MCP and checks should be empty JSON arrays, not nil")
+	}
+	if dsh.Skills.Items == nil {
+		t.Errorf("DSH skills items should be an empty JSON array, not nil")
 	}
 }
 
